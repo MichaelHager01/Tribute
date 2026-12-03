@@ -16,7 +16,9 @@ import { escortFor } from "@/content/escorts";
 import { getOrCreateInterview, getTrainingState, startGames } from "@/db/queries/run";
 import { getOrCreateActiveTribute } from "@/db/queries/tributes";
 import { BACKSTORY_PHASES } from "@/game/rules/phases";
+import { allianceOfferers, scoutReport } from "@/game/rules/alliances";
 import { generateRoster } from "@/game/rules/roster";
+import { bestSkills, stationForSkill } from "@/game/rules/training";
 import { requireUser } from "@/lib/session";
 
 export default function PlayPage() {
@@ -70,14 +72,28 @@ async function CurrentPhase() {
       break;
     case "training": {
       const trainingState = await getTrainingState(tribute);
+      const roster = generateRoster(gamesSeed, { district: district.number, gender });
+      const answered = [...trainingState.alliances.allies, ...trainingState.alliances.declined];
       screen = appearance.success && (
         <TrainingCenter
           initialSkills={trainingState.skills}
+          initialAlliances={trainingState.alliances}
+          initialReports={roster.filter((r) => trainingState.scouted.includes(r.id)).map(scoutReport)}
           data={{
             player: { name: tribute.name, appearance: appearance.data, district: district.number },
-            roster: generateRoster(gamesSeed, { district: district.number, gender }),
+            roster,
             seed: gamesSeed,
             hoursLeft: trainingState.hoursLeft,
+            favorites: Object.fromEntries(
+              roster.map((r) => [
+                r.id,
+                bestSkills(r.trainedSkills, 3)
+                  .map((b) => stationForSkill(b.skill))
+                  .filter((x): x is NonNullable<typeof x> => x !== null),
+              ]),
+            ),
+            offerers: allianceOfferers(roster, gamesSeed, district.number).filter((id) => !answered.includes(id)),
+            allies: trainingState.alliances.allies,
           }}
         />
       );
@@ -93,6 +109,7 @@ async function CurrentPhase() {
     case "games": {
       const started = await startGames(tribute);
       const roster = generateRoster(started.seed, { district: district.number, gender });
+      const { alliances } = await getTrainingState(tribute);
       screen = appearance.success && (
         <ArenaGame
           tributeName={tribute.name}
@@ -119,7 +136,9 @@ async function CurrentPhase() {
                 isPlayer: false,
                 age: r.age,
                 build: r.appearance.build,
-                skills: r.skills,
+                skills: r.trainedSkills,
+                personality: r.personality,
+                allied: alliances.allies.includes(r.id),
                 appearance: r.appearance,
               })),
             ],

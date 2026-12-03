@@ -116,6 +116,25 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await page.reload();
   await expect(page.getByTestId("hours-left")).toHaveText(afterArchery!);
 
+  // Watch other tributes, receive an alliance offer, and ask someone to ally.
+  await page.getByRole("tab", { name: "Tributes" }).click();
+  const list = page.getByTestId("tribute-list");
+  const first = list.locator("li").first();
+  const firstName = (await first.textContent())!.split(" D")[0].trim();
+  await first.getByRole("button", { name: /^Watch / }).click();
+  await expect(page.getByTestId("training-message")).toContainText(`You watch ${firstName} train`);
+  await expect(first).not.toContainText("Not watched yet");
+  const offer = page.getByTestId("alliance-offer");
+  await expect(offer).toBeVisible({ timeout: 15_000 });
+  await offer.getByRole("button", { name: "Accept" }).click();
+  await expect(page.getByTestId("training-message")).toContainText("are allies");
+  await expect(page.getByText("Allies 1/2")).toBeVisible();
+  await list.getByRole("button", { name: /^Ask .* to ally$/ }).first().click();
+  await expect(page.getByTestId("training-message")).toContainText(/agrees to an alliance|turns you down/);
+  await page.reload();
+  await page.getByRole("tab", { name: "Tributes" }).click();
+  await expect(page.getByText(/Allies [12]\/2/)).toBeVisible();
+
   // 6. Finish training and face Caesar, whose questions come from the backstory.
   await page.getByRole("button", { name: /Finish training/ }).click();
   await continueThroughPrivateSession(page);

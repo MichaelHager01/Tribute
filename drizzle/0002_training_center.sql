@@ -1,0 +1,2 @@
+ALTER TABLE "training" ADD COLUMN "scouted" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "training" ADD COLUMN "alliances" jsonb DEFAULT '{"allies":[],"declined":[],"proposed":[]}'::jsonb NOT NULL;

@@ -53,6 +53,7 @@ export type ArenaHud = {
   stamina: number;
   maxStamina: number;
   alive: number;
+  allies: number;
   day: number;
   night: boolean;
   dayProgress: number;
@@ -82,6 +83,7 @@ export class ArenaScene extends Phaser.Scene {
   private loop!: FixedStepLoop;
   private sprites = new Map<string, Phaser.GameObjects.Sprite>();
   private itemSprites = new Map<number, Phaser.GameObjects.Image>();
+  private allyMarkers = new Map<string, Phaser.GameObjects.Text>();
   private fx!: Phaser.GameObjects.Graphics;
   private night!: Phaser.GameObjects.Rectangle;
   private marker!: Phaser.GameObjects.Text;
@@ -112,6 +114,12 @@ export class ArenaScene extends Phaser.Scene {
     for (const e of data.entrants) {
       const key = ensureCharacterTexture(this, `arena-${e.id}`, e.appearance, ARENA_OUTFIT);
       this.sprites.set(e.id, this.add.sprite(0, 0, key, 0).setOrigin(0.5, 0.9));
+      if (e.allied) {
+        this.allyMarkers.set(
+          e.id,
+          this.add.text(0, 0, "♦", { fontFamily: data.fontFamily, fontSize: "8px", color: "#5fd38d", resolution: 4 }).setOrigin(0.5, 1).setStroke("#1d1621", 3).setDepth(6000),
+        );
+      }
     }
     this.fx = this.add.graphics().setDepth(5000);
     this.marker = this.add.text(0, 0, "▼", { fontFamily: data.fontFamily, fontSize: "8px", color: "#f2c94c", resolution: 4 }).setOrigin(0.5, 1).setStroke("#1d1621", 3).setDepth(6000);
@@ -286,6 +294,7 @@ export class ArenaScene extends Phaser.Scene {
       stamina: Math.round(p.stamina),
       maxStamina: p.maxStamina,
       alive: aliveCount(this.state),
+      allies: this.state.tributes.filter((t) => t.allied && t.alive).length,
       day: dayNumber(this.state.tick),
       night: isNight(this.state.tick),
       dayProgress: (this.state.tick % DAY_TICKS) / DAY_TICKS,
@@ -322,6 +331,11 @@ export class ArenaScene extends Phaser.Scene {
       animateCharacter(s, s.texture.key, dir, t.moving);
       if (t.hurtTicks > 0) s.setTint(0xff7070);
       else s.clearTint();
+    }
+    for (const [id, marker] of this.allyMarkers) {
+      const t = this.state.tributes.find((x) => x.id === id)!;
+      const s = this.sprites.get(id)!;
+      marker.setPosition(s.x, s.y - 22).setVisible(t.alive && t.allied);
     }
     const p = this.player();
     const ps = this.sprites.get(p.id)!;

@@ -144,6 +144,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
                 {hud.alive} left
               </p>
               <p className="font-pixel mt-1 text-[8px] text-stone-300">{clock}</p>
+              {hud.allies > 0 && <p className="font-pixel mt-1 text-[8px] text-emerald-400">{hud.allies} {hud.allies === 1 ? "ally" : "allies"}</p>}
               {hud.closing && <p className="font-pixel mt-1 text-[8px] text-orange-400">Fire closing in</p>}
             </div>
             <div className="pointer-events-none absolute bottom-3 left-3 flex gap-2 rounded-md bg-black/55 p-2 text-xs text-stone-200">

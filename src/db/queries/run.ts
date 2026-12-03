@@ -8,6 +8,9 @@ import { ARENAS, DEFAULT_ARENA } from "@/content/arenas";
 import { games, gamesResults, interviews, profiles, tributes, training } from "@/db/schema";
 import { capScores, dominantAngle, INTERVIEW_QUESTIONS, startingPopularity } from "@/game/rules/interview";
 import { trainSkill, TRAINING_HOURS, hoursSpent } from "@/game/rules/training";
+import type { Gender } from "@/content/appearance";
+import { type AllianceState, EMPTY_ALLIANCES } from "@/game/rules/alliances";
+import { generateRoster, type RosterTribute } from "@/game/rules/roster";
 import type { ActiveTribute } from "./tributes";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -29,7 +32,13 @@ export async function saveBackstory(tributeId: string, backstory: string, traits
 
 // --- Training -------------------------------------------------------------------------------
 
-export type TrainingState = { hoursPerSkill: Record<string, number>; hoursLeft: number; skills: Record<string, number> };
+export type TrainingState = {
+  hoursPerSkill: Record<string, number>;
+  hoursLeft: number;
+  skills: Record<string, number>;
+  scouted: string[];
+  alliances: AllianceState;
+};
 
 export async function getTrainingState(tribute: ActiveTribute): Promise<TrainingState> {
   const [row] = tribute.currentGamesId
@@ -39,7 +48,51 @@ export async function getTrainingState(tribute: ActiveTribute): Promise<Training
         .where(and(eq(training.tributeId, tribute.id), eq(training.gamesId, tribute.currentGamesId)))
     : [];
   const hoursPerSkill = row?.hoursPerSkill ?? {};
-  return { hoursPerSkill, hoursLeft: TRAINING_HOURS - hoursSpent(hoursPerSkill), skills: tribute.skills };
+  return {
+    hoursPerSkill,
+    hoursLeft: TRAINING_HOURS - hoursSpent(hoursPerSkill),
+    skills: tribute.skills,
+    scouted: row?.scouted ?? [],
+    alliances: row?.alliances ?? EMPTY_ALLIANCES,
+  };
+}
+
+type SocialChange<T> = { ok: true; scouted?: string[]; alliances?: AllianceState; result: T } | { ok: false; error: string };
+
+/**
+ * Applies a scouting or alliance change for the tribute in training. `change` gets the saved
+ * state plus the server-generated roster and returns what to store.
+ */
+export async function changeTrainingSocial<T>(
+  userId: string,
+  change: (ctx: {
+    tribute: typeof tributes.$inferSelect;
+    roster: RosterTribute[];
+    gamesSeed: number;
+    scouted: string[];
+    alliances: AllianceState;
+  }) => SocialChange<T>,
+): Promise<{ ok: true; result: T; scouted: string[]; alliances: AllianceState } | { ok: false; error: string }> {
+  return db.transaction(async (tx) => {
+    const tribute = await lockActive(tx, userId);
+    if (!tribute || tribute.currentPhase !== "training" || !tribute.currentGamesId) return { ok: false as const, error: "Training is over for this tribute." };
+    const [game] = await tx.select({ seed: games.seed }).from(games).where(eq(games.id, tribute.currentGamesId));
+    const [row] = await tx
+      .select()
+      .from(training)
+      .where(and(eq(training.tributeId, tribute.id), eq(training.gamesId, tribute.currentGamesId)));
+    const scouted = row?.scouted ?? [];
+    const alliances = row?.alliances ?? EMPTY_ALLIANCES;
+    const roster = generateRoster(game.seed, { district: tribute.district, gender: tribute.gender as Gender });
+    const out = change({ tribute, roster, gamesSeed: game.seed, scouted, alliances });
+    if (!out.ok) return out;
+    const next = { scouted: out.scouted ?? scouted, alliances: out.alliances ?? alliances };
+    await tx
+      .insert(training)
+      .values({ tributeId: tribute.id, gamesId: tribute.currentGamesId, ...next })
+      .onConflictDoUpdate({ target: [training.tributeId, training.gamesId], set: next });
+    return { ok: true as const, result: out.result, ...next };
+  });
 }
 
 export async function trainForUser(
@@ -65,7 +118,13 @@ export async function trainForUser(
     return {
       ok: true as const,
       level: result.level,
-      state: { hoursPerSkill: result.hoursPerSkill, hoursLeft: result.hoursLeft, skills: result.skills },
+      state: {
+        hoursPerSkill: result.hoursPerSkill,
+        hoursLeft: result.hoursLeft,
+        skills: result.skills,
+        scouted: row?.scouted ?? [],
+        alliances: row?.alliances ?? EMPTY_ALLIANCES,
+      },
     };
   });
 }

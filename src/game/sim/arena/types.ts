@@ -57,6 +57,8 @@ export type ArenaTribute = {
   kills: number;
   plateWarnings: number;
   hurtTicks: number;
+  /** In an alliance with the player; ends when three or fewer tributes are left. */
+  allied: boolean;
   placement?: number;
   causeOfDeath?: string;
   killedBy?: string;

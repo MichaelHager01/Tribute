@@ -11,8 +11,11 @@ import {
   ROOM,
   STATIONS,
   stepTrainingRoom,
+  nearestTribute,
+  type NpcWalker,
   type TrainingRoomState,
   type TrainingStation,
+  type TrainingStationId,
 } from "@/game/sim/training-room";
 import { DialogueBox, pixelText } from "./shared";
 
@@ -22,6 +25,11 @@ export type TrainingSceneData = {
   roster: RosterTribute[];
   seed: number;
   hoursLeft: number;
+  /** Stations each tribute prefers (their best skills). */
+  favorites: Record<string, TrainingStationId[]>;
+  /** Tributes who will offer an alliance and haven't been answered yet. */
+  offerers: string[];
+  allies: string[];
 };
 
 const T = 16;
@@ -42,6 +50,10 @@ const TRAINER_LINES: Record<string, string> = {
   edible_plants: "This one is safe. That one is nightlock. Learn the difference.",
   fire_starting: "Small, dry, and patient. And remember: smoke gives you away.",
   hand_to_hand: "If you lose your weapon, you'd better know how to fall and get up.",
+  shelter: "Cold kills more tributes than Careers do. Branches, leaves, out of the wind.",
+  first_aid: "Clean it, press it, wrap it. An infected cut can end your Games.",
+  tracking: "Broken twigs, bent grass, footprints in mud. Everyone leaves a trail.",
+  swimming: "Kick from the hips and don't panic. Water is a wall most tributes can't cross.",
 };
 
 export class TrainingScene extends Phaser.Scene {
@@ -51,6 +63,10 @@ export class TrainingScene extends Phaser.Scene {
   private playerSprite!: Phaser.GameObjects.Sprite;
   private marker!: Phaser.GameObjects.Text;
   private npcSprites = new Map<string, Phaser.GameObjects.Sprite>();
+  private npcLabels = new Map<string, Phaser.GameObjects.Text>();
+  private allyMarkers = new Map<string, Phaser.GameObjects.Text>();
+  private offered = new Set<string>();
+  private nearNpc: NpcWalker | null = null;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private prompt!: Phaser.GameObjects.Text;
   private dialogue!: DialogueBox;
@@ -67,11 +83,34 @@ export class TrainingScene extends Phaser.Scene {
     this.drawStations();
     this.spawnStaff();
 
-    this.state = createTrainingRoom(data.seed, data.roster.map((r) => r.id));
+    this.state = createTrainingRoom(
+      data.seed,
+      data.roster.map((r) => ({ id: r.id, favorites: data.favorites[r.id] ?? [] })),
+    );
     for (const tribute of data.roster) {
       const key = ensureCharacterTexture(this, `tribute-${tribute.id}`, tribute.appearance, UNIFORM);
       this.npcSprites.set(tribute.id, this.add.sprite(0, 0, key, standFrame("down")).setOrigin(0.5, 1));
+      this.npcLabels.set(
+        tribute.id,
+        this.add
+          .text(0, 0, `${tribute.name} · D${tribute.district}`, pixelText(data.fontFamily, 6, "#f8f4e8"))
+          .setOrigin(0.5, 1)
+          .setBackgroundColor("#1d1621cc")
+          .setPadding(2, 1, 2, 1)
+          .setDepth(9500)
+          .setVisible(false),
+      );
+      this.allyMarkers.set(
+        tribute.id,
+        this.add.text(0, 0, "♦", pixelText(data.fontFamily, 8, "#5fd38d")).setOrigin(0.5, 1).setStroke("#1d1621", 3).setDepth(9400).setVisible(false),
+      );
     }
+    const showAllies = (ids: string[]) => {
+      for (const [id, m] of this.allyMarkers) m.setData("ally", ids.includes(id));
+    };
+    this.registry.set("allies", data.allies);
+    showAllies(data.allies);
+    this.registry.events.on("changedata-allies", (_: unknown, ids: string[]) => showAllies(ids));
     const playerKey = ensureCharacterTexture(this, "player", data.player.appearance, UNIFORM);
     this.playerSprite = this.add.sprite(0, 0, playerKey, standFrame("up")).setOrigin(0.5, 1);
     this.marker = this.add.text(0, 0, "▼", pixelText(data.fontFamily, 8, "#f2c94c")).setOrigin(0.5, 1).setStroke("#1d1621", 3);
@@ -93,6 +132,8 @@ export class TrainingScene extends Phaser.Scene {
     const kb = this.input.keyboard!;
     this.keys = kb.addKeys("UP,DOWN,LEFT,RIGHT,W,A,S,D,E") as Record<string, Phaser.Input.Keyboard.Key>;
     kb.on("keydown-E", () => void this.talk());
+    kb.on("keydown-R", () => this.nearNpc && this.game.events.emit("watch", this.nearNpc.id));
+    kb.on("keydown-T", () => this.nearNpc && this.game.events.emit("propose", this.nearNpc.id));
     this.render();
   }
 
@@ -118,11 +159,25 @@ export class TrainingScene extends Phaser.Scene {
       const sprite = this.npcSprites.get(npc.id)!;
       sprite.setPosition(Math.round(npc.pos.x * T), Math.round(npc.pos.y * T)).setDepth(npc.pos.y * T);
       animateCharacter(sprite, sprite.texture.key, npc.dir, npc.moving);
+      const close = Math.hypot(npc.pos.x - p.pos.x, npc.pos.y - p.pos.y) < 3;
+      this.npcLabels.get(npc.id)!.setPosition(sprite.x, sprite.y - 25).setVisible(close);
+      const marker = this.allyMarkers.get(npc.id)!;
+      marker.setPosition(sprite.x, sprite.y - (close ? 34 : 25)).setVisible(!!marker.getData("ally"));
+      // Tributes looking for allies make their offer when the player comes close.
+      if (close && this.d.offerers.includes(npc.id) && !this.offered.has(npc.id)) {
+        this.offered.add(npc.id);
+        this.game.events.emit("alliance-offer", npc.id);
+      }
     }
+    const nearNpc = nearestTribute(this.state);
     const near = nearestStation(p.pos);
-    if (near !== this.near) {
+    if (near !== this.near || nearNpc !== this.nearNpc) {
       this.near = near;
-      this.prompt.setText(near ? `E: TRAIN AT ${near.name.toUpperCase()}` : "WASD / ARROWS: MOVE");
+      this.nearNpc = nearNpc;
+      const name = nearNpc ? this.d.roster.find((r) => r.id === nearNpc.id)?.name.toUpperCase() : null;
+      this.prompt.setText(
+        name ? `R: WATCH ${name}   T: ASK TO ALLY` : near ? `E: TRAIN AT ${near.name.toUpperCase()}` : "WASD / ARROWS: MOVE",
+      );
     }
   }
 
@@ -279,6 +334,27 @@ export class TrainingScene extends Phaser.Scene {
             this.tweens.add({ targets: flame, scaleY: 1.3, alpha: 0.7, yoyo: true, repeat: -1, duration: 180 + d.x * 7 });
           }
           g.fillStyle(0x7a5a38).fillRect(px(26.2), px(27.4), 18, 3).fillRect(px(26.4), px(27.8), 14, 3);
+          break;
+        case "shelter":
+          g.lineStyle(2, 0x6b4a2e);
+          g.lineBetween(px(13), px(10.2), px(14.5), px(9) + 2).lineBetween(px(16), px(10.2), px(14.5), px(9) + 2);
+          for (let i = 0; i < 5; i++) g.lineStyle(1, 0x4f7d3c).lineBetween(px(13.2) + i * 5, px(10.1), px(14.5), px(9) + 3);
+          g.fillStyle(0x3f6a35).fillRect(px(17), px(11.5), 10, 6);
+          break;
+        case "first_aid":
+          g.fillStyle(0xe6e1d3).fillRect(px(22), px(9), px(3), px(1));
+          g.fillStyle(0x2f6f8f).fillRect(px(22) + 4, px(9) + 4, 10, 6);
+          for (let i = 0; i < 3; i++) g.fillStyle(0xf8f4e8).fillCircle(px(23.5) + i * 7, px(9) + 8, 2.5);
+          break;
+        case "tracking":
+          g.fillStyle(0xb8a070).fillRect(px(x) + 6, px(y) + 14, px(w) - 12, px(h) - 22);
+          for (let i = 0; i < 6; i++) g.fillStyle(0x7a6448).fillEllipse(px(x) + 14 + i * 9, px(y) + 30 + (i % 2) * 8, 4, 6);
+          break;
+        case "swimming":
+          g.fillStyle(0x9aa0a8).fillRect(px(26) - 2, px(15) - 2, px(3) + 4, px(4) + 4);
+          g.fillStyle(0x3b7fc4).fillRect(px(26), px(15), px(3), px(4));
+          for (let i = 0; i < 4; i++) g.fillStyle(0x6aa6e0).fillRect(px(26) + 4 + (i % 2) * 14, px(15) + 8 + i * 13, 12, 2);
+          g.lineStyle(1, 0xdfe4ea).lineBetween(px(29) - 4, px(15), px(29) - 4, px(15) + 18).lineBetween(px(29) - 8, px(15), px(29) - 8, px(15) + 18);
           break;
         case "hand_to_hand":
           g.fillStyle(0x2f5f8f).fillRect(px(x) + 6, px(y) + 10, px(w) - 12, px(h) - 14);

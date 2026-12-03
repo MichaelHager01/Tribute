@@ -202,6 +202,12 @@ export const training = pgTable(
       .notNull()
       .default({ skills: [], boldMove: false }),
     trainingScore: integer("training_score"),
+    /** Roster ids of tributes the player has watched train. */
+    scouted: jsonb("scouted").$type<string[]>().notNull().default([]),
+    alliances: jsonb("alliances")
+      .$type<{ allies: string[]; declined: string[]; proposed: string[] }>()
+      .notNull()
+      .default({ allies: [], declined: [], proposed: [] }),
     ...timestamps,
   },
   (t) => [

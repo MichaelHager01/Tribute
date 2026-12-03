@@ -104,14 +104,14 @@ function meleeAttack(state: ArenaState, rng: Rng, t: ArenaTribute) {
   let best: ArenaTribute | undefined;
   let bestD = Infinity;
   for (const o of state.tributes) {
-    if (o === t || !o.alive) continue;
+    if (o === t || !o.alive || allies(state, t, o)) continue;
     const d = dist(t.pos, o.pos);
     if (d <= w.reach + 0.3 && angleDiff(angleTo(t.pos, o.pos), t.angle) <= 1.05 && d < bestD) {
       best = o;
       bestD = d;
     }
   }
-  if (best) damage(state, best, w.damage * t.strength * (1 + 0.12 * (t.skills[w.skill] ?? 0)) * rng.range(0.85, 1.15), t);
+  if (best) damage(state, best, w.damage * t.strength * (1 + 0.08 * (t.skills[w.skill] ?? 0)) * rng.range(0.85, 1.15), t);
 }
 
 function shoot(state: ArenaState, rng: Rng, t: ArenaTribute) {
@@ -198,6 +198,9 @@ function eat(t: ArenaTribute): boolean {
 // --- Computer-controlled tributes -------------------------------------------------------------
 
 function allies(state: ArenaState, a: ArenaTribute, b: ArenaTribute): boolean {
+  // Training Center alliances with the player hold until the last few tributes.
+  const withPlayer = (a.allied && (b.isPlayer || b.allied)) || (b.allied && a.isPlayer);
+  if (withPlayer) return true;
   // The Career pack holds together until about eight tributes are left (plan 5.5).
   return a.ai.personality === "career" && b.ai.personality === "career" && !a.isPlayer && !b.isPlayer && aliveCount(state) > 8;
 }
@@ -260,6 +263,15 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
     return;
   }
   t.ai.targetId = undefined;
+
+  // Allies stick close to the player when there's nothing to fight.
+  const player = state.tributes.find((o) => o.isPlayer && o.alive);
+  if (t.allied && player && !converge) {
+    if (dist(t.pos, player.pos) > 3.5 || t.ai.goalKind !== "wander") {
+      return setGoal(map, t, randomGoal(map, rng, player.pos, 1, 2.5), "wander");
+    }
+    return;
+  }
 
   // Shy tributes back away from anyone close.
   if (nearest && dist(t.pos, nearest.pos) < 4 && (t.ai.personality === "loner" || t.ai.personality === "survivalist")) {
@@ -463,9 +475,10 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
     p.pos.x += p.vel.x;
     p.pos.y += p.vel.y;
     p.ttl--;
-    const hit = state.tributes.find((t) => t.alive && t.id !== p.ownerId && dist(t.pos, p.pos) < 0.45);
+    const owner = state.tributes.find((t) => t.id === p.ownerId);
+    const hit = state.tributes.find((t) => t.alive && t.id !== p.ownerId && dist(t.pos, p.pos) < 0.45 && !(owner && allies(state, owner, t)));
     if (hit) {
-      damage(state, hit, p.damage * rng.range(0.85, 1.15), state.tributes.find((t) => t.id === p.ownerId));
+      damage(state, hit, p.damage * rng.range(0.85, 1.15), owner);
       p.ttl = -1;
     } else if (p.ttl <= 0 || (!walkableAt(map, p.pos.x, p.pos.y) && tileAt(map, p.pos.x, p.pos.y) !== Tile.Water)) {
       if (walkableAt(map, p.pos.x - p.vel.x, p.pos.y - p.vel.y)) {
@@ -477,6 +490,13 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
   state.projectiles = state.projectiles.filter((p) => p.ttl >= 0);
 
   const alive = aliveCount(state);
+  if (alive <= 3) {
+    for (const t of state.tributes) {
+      if (!t.allied) continue;
+      t.allied = false;
+      if (t.alive) state.events.push({ type: "message", text: `${t.name} breaks off your alliance. Only three of you are left.` });
+    }
+  }
   const player = state.tributes.find((t) => t.isPlayer);
   if (alive <= 1 || (player && !player.alive)) {
     state.phase = "over";

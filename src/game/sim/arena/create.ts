@@ -14,6 +14,9 @@ export type Entrant = {
   build: "slight" | "average" | "sturdy";
   skills: Partial<Record<SkillId, number>>;
   traits?: readonly string[];
+  personality?: Personality;
+  /** Allied with the player (alliances made in the Training Center). */
+  allied?: boolean;
 };
 
 const CAREER_DISTRICTS = new Set([1, 2, 4]);
@@ -47,7 +50,8 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], op
   const tributes: ArenaTribute[] = entrants.map((e, i) => {
     const stats = arenaStats(e);
     const plate = map.plates[i % map.plates.length];
-    const personality: Personality = CAREER_DISTRICTS.has(e.district) ? "career" : rng.pick(["loner", "survivalist", "opportunist"] as const);
+    const rolled: Personality = CAREER_DISTRICTS.has(e.district) ? "career" : rng.pick(["loner", "survivalist", "opportunist"] as const);
+    const personality = e.personality ?? rolled;
     return {
       id: e.id,
       name: e.name,
@@ -77,6 +81,7 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], op
       plateWarnings: 0,
       hurtTicks: 0,
       ai: { personality, thinkIn: i % 8, path: [], repathIn: 0 },
+      allied: !!e.allied,
     };
   });
 

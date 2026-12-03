@@ -1,6 +1,10 @@
 import { APPEARANCE_OPTIONS, type Appearance, type Gender } from "@/content/appearance";
 import { Rng } from "@/game/sim/rng";
+import { getDistrict } from "@/content/districts";
 import { rollStartingSkills, type SkillLevels } from "./starting-skills";
+import { trainNpc } from "./training";
+
+export type Personality = "career" | "loner" | "survivalist" | "opportunist";
 
 const FIRST_NAMES: Record<Gender, readonly string[]> = {
   female: ["Ada", "Briar", "Calla", "Delphine", "Ember", "Fennel", "Greta", "Hazel", "Iris", "Juniper", "Kestrel", "Linnea", "Maren", "Nell", "Orla", "Pippa", "Quill", "Rowan", "Sorrel", "Tansy", "Wilda", "Wynne", "Yarrow", "Zinnia"],
@@ -14,7 +18,11 @@ export type RosterTribute = {
   gender: Gender;
   age: number;
   appearance: Appearance;
+  /** Starting skills rolled from the district profile. */
   skills: SkillLevels;
+  /** Skills after spending their 12 training hours. */
+  trainedSkills: Record<string, number>;
+  personality: Personality;
 };
 
 export function randomAppearance(rng: Rng): Appearance {
@@ -47,6 +55,8 @@ export function generateRoster(gamesSeed: number, player: { district: number; ge
       let name = rng.pick(FIRST_NAMES[gender]);
       while (used.has(name)) name = rng.pick(FIRST_NAMES[gender]);
       used.add(name);
+      const career = getDistrict(district).career;
+      const skills = rollStartingSkills(district, rng.int(0, 0x7fffffff));
       roster.push({
         id: `d${district}-${gender}`,
         name,
@@ -54,7 +64,9 @@ export function generateRoster(gamesSeed: number, player: { district: number; ge
         gender,
         age: rng.int(12, 18),
         appearance: randomAppearance(rng),
-        skills: rollStartingSkills(district, rng.int(0, 0x7fffffff)),
+        skills,
+        trainedSkills: trainNpc(skills, rng.int(0, 0x7fffffff), career),
+        personality: career ? "career" : rng.pick(["loner", "survivalist", "opportunist"] as const),
       });
     }
   }
