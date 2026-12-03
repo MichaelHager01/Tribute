@@ -27,6 +27,7 @@ import { validateCreation } from "@/game/rules/creation";
 import { BACKSTORY_PHASES, CONTINUE_ONLY_PHASES, isPhase, nextPhase } from "@/game/rules/phases";
 import { acceptsProposal, allianceOfferers, MAX_ALLIES, scoutReport, type AllianceState, type ScoutReport } from "@/game/rules/alliances";
 import { STATION_SKILL } from "@/game/rules/training";
+import { describeFeedMoment, feedMomentSchema } from "@/game/rules/feed-moments";
 import { validDemonstration } from "@/game/rules/private-session";
 import type { TrainingStationId } from "@/game/sim/training-room";
 
@@ -128,6 +129,23 @@ export async function finishGames(raw: unknown): Promise<{ ok: true; rewards: Ga
   const parsed = gamesResultSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, error: "That result doesn't add up." };
   return finishGamesForUser(user.id, parsed.data);
+}
+
+/**
+ * Capitol Feed posts for a big arena moment. Called in the background by the arena UI; the sim
+ * never waits on it. The highlight text is built here from structured fields, not taken from the client.
+ */
+export async function capitolFeedHighlight(raw: unknown): Promise<{ ok: true; comments: { name: string; text: string }[] } | { ok: false; error: string }> {
+  const user = await sessionUser();
+  if (!user) return SIGNED_OUT;
+  const parsed = feedMomentSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: "Unknown moment." };
+  const tribute = await getActiveTribute(user.id);
+  if (!tribute || tribute.currentPhase !== "games") return { ok: false, error: "No Games in progress." };
+  const description = describeFeedMoment(parsed.data, tribute);
+  const ai = await aiFor(user.id);
+  const { fanComments } = await ai.feedHighlight({ tributeName: tribute.name, highlight: { kind: parsed.data.kind, description } });
+  return { ok: true, comments: fanComments.slice(0, 3) };
 }
 
 type SocialResult<T> = { ok: true; result: T; scouted: string[]; alliances: AllianceState } | { ok: false; error: string };

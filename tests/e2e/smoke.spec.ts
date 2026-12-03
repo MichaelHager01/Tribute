@@ -188,6 +188,8 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await expect(result).toHaveAttribute("data-won", "false");
   await expect(result).toContainText("Stepped off the plate before the gong");
   await expect(result).toContainText("24th");
+  // The Capitol Feed reacts to the player's fall in the background (mock AI here).
+  await expect(page.getByTestId("games-capitol-feed")).toContainText("has fallen", { timeout: 10_000 });
   await result.getByRole("button", { name: "A new Reaping" }).click();
 
   // The fallen tribute is saved; the player is reaped again as a brand-new tribute.

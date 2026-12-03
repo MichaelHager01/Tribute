@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { finishGames } from "@/app/play/actions";
 import { PhaserGame } from "@/components/game/PhaserGame";
 import { Button } from "@/components/ui/button";
+import { CapitolFeedPanel, useCapitolFeed } from "./CapitolFeedPanel";
 import { ordinal } from "@/content/arenas";
 import type { GamesRewards } from "@/db/queries/run";
 import type { ArenaHud, ArenaPreviewStage, ArenaSceneData } from "@/game/scenes/ArenaScene";
@@ -80,7 +81,11 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
     return () => clearTimeout(t);
   }, [message]);
 
+  const capitol = useCapitolFeed(tributeName);
+  const reportToCapitol = capitol.onArenaEvent;
+
   const onEvent = useCallback((event: string, payload?: unknown) => {
+    reportToCapitol(event, payload);
     if (event === "hud") setHud(payload as ArenaHud);
     else if (event === "arena-preview") setPreview((payload as { stage: ArenaPreviewStage }).stage);
     else if (event === "hud-message") setMessage(String(payload));
@@ -93,7 +98,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
       setResult(r);
       void finishGames(r).then((res) => (res.ok ? setRewards(res.rewards) : setSaveError(res.error)));
     }
-  }, []);
+  }, [reportToCapitol]);
 
   const clock = hud ? `Day ${hud.day} · ${hud.night ? "Night" : "Day"}` : "";
 
@@ -240,6 +245,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
           </div>
         )}
       </div>
+      <CapitolFeedPanel posts={capitol.posts} />
     </section>
   );
 }
