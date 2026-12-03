@@ -4,7 +4,17 @@ import { headers } from "next/headers";
 import { aiFor } from "@/ai/usage";
 import { backstoryTraitsSchema } from "@/ai/schemas";
 import { clampTraits } from "@/content/traits";
-import { answerInterview, interviewComplete, saveBackstory, trainForUser, type InterviewState, type TrainingState } from "@/db/queries/run";
+import { z } from "zod";
+import {
+  answerInterview,
+  finishGamesForUser,
+  interviewComplete,
+  saveBackstory,
+  trainForUser,
+  type GamesRewards,
+  type InterviewState,
+  type TrainingState,
+} from "@/db/queries/run";
 import { advanceTributePhase, getActiveTribute, saveTributeCreation } from "@/db/queries/tributes";
 import { auth } from "@/lib/auth";
 import { ANSWER_MAX, BACKSTORY_MAX, cleanPlayerText } from "@/game/rules/content-check";
@@ -85,4 +95,22 @@ export async function submitInterviewAnswer(
   const cleaned = cleanPlayerText(String(raw), ANSWER_MAX);
   if (!cleaned.ok) return cleaned;
   return answerInterview(user.id, cleaned.text, await aiFor(user.id));
+}
+
+const gamesResultSchema = z
+  .object({
+    won: z.boolean(),
+    placement: z.number().int().min(1).max(24),
+    kills: z.number().int().min(0).max(23),
+    causeOfDeath: z.string().max(120).nullable(),
+    daysSurvived: z.number().int().min(1).max(10),
+  })
+  .refine((r) => r.won === (r.placement === 1), "Only the last tribute standing wins.");
+
+export async function finishGames(raw: unknown): Promise<{ ok: true; rewards: GamesRewards } | { ok: false; error: string }> {
+  const user = await sessionUser();
+  if (!user) return SIGNED_OUT;
+  const parsed = gamesResultSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: "That result doesn't add up." };
+  return finishGamesForUser(user.id, parsed.data);
 }

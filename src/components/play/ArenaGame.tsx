@@ -1,0 +1,207 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { finishGames } from "@/app/play/actions";
+import { PhaserGame } from "@/components/game/PhaserGame";
+import { Button } from "@/components/ui/button";
+import { ordinal } from "@/content/arenas";
+import type { GamesRewards } from "@/db/queries/run";
+import type { ArenaHud, ArenaSceneData } from "@/game/scenes/ArenaScene";
+import type { GamesResult } from "@/game/sim/arena";
+
+type Feed = { id: number; text: string; cannon?: boolean };
+
+/** A short synthesized cannon boom (no audio files needed). */
+function playCannon(ctx: AudioContext | null) {
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const noise = ctx.createBuffer(1, ctx.sampleRate * 1.2, ctx.sampleRate);
+  const data = noise.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 3);
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(400, now);
+  filter.frequency.exponentialRampToValueAtTime(60, now + 1);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.9, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+  src.connect(filter).connect(gain).connect(ctx.destination);
+  src.start();
+}
+
+function Bar({ label, value, max = 100, color }: { label: string; value: number; max?: number; color: string }) {
+  return (
+    <div className="flex items-center gap-2" data-testid={`hud-${label.toLowerCase()}`} data-value={value}>
+      <span className="font-pixel w-14 text-[8px] text-stone-200 uppercase">{label}</span>
+      <div className="h-2.5 w-28 overflow-hidden rounded-[2px] border border-black/60 bg-black/50">
+        <div className={`h-full ${color} transition-[width] duration-200`} style={{ width: `${Math.max(0, Math.min(100, (value / max) * 100))}%` }} />
+      </div>
+    </div>
+  );
+}
+
+const WEAPON_NAMES: Record<string, string> = { none: "Fists", knife: "Knife", spear: "Spear", sword: "Sword", axe: "Axe", trident: "Trident" };
+
+export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "fontFamily">; tributeName: string }) {
+  const router = useRouter();
+  const [hud, setHud] = useState<ArenaHud | null>(null);
+  const [feed, setFeed] = useState<Feed[]>([]);
+  const [message, setMessage] = useState<string | null>(null);
+  const [result, setResult] = useState<GamesResult | null>(null);
+  const [rewards, setRewards] = useState<GamesRewards | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const audio = useRef<AudioContext | null>(null);
+  const feedId = useRef(0);
+
+  useEffect(() => {
+    const unlock = () => {
+      audio.current ??= new AudioContext();
+      void audio.current.resume();
+    };
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("keydown", unlock);
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!message) return;
+    const t = setTimeout(() => setMessage(null), 3500);
+    return () => clearTimeout(t);
+  }, [message]);
+
+  const onEvent = useCallback((event: string, payload?: unknown) => {
+    if (event === "hud") setHud(payload as ArenaHud);
+    else if (event === "hud-message") setMessage(String(payload));
+    else if (event === "cannon") {
+      const c = payload as { name: string; district: number; cause: string; isPlayer: boolean };
+      playCannon(audio.current);
+      setFeed((f) => [{ id: ++feedId.current, text: `${c.name}, District ${c.district}. ${c.cause}.`, cannon: true }, ...f].slice(0, 6));
+    } else if (event === "games-over") {
+      const r = payload as GamesResult;
+      setResult(r);
+      void finishGames(r).then((res) => (res.ok ? setRewards(res.rewards) : setSaveError(res.error)));
+    }
+  }, []);
+
+  const clock = hud ? `Day ${hud.day} · ${hud.night ? "Night" : "Day"}` : "";
+
+  return (
+    <section className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-3 px-4 py-4">
+      <header className="flex items-end justify-between gap-4">
+        <div>
+          <p className="font-pixel text-[10px] tracking-[0.3em] text-amber-400 uppercase">The {ordinal(data.gamesNumber)} Hunger Games</p>
+          <h1 className="mt-1 text-xl font-semibold">The arena</h1>
+        </div>
+        <p className="text-xs text-muted-foreground">WASD move · Shift sprint · Click/Space attack · 1 melee · 2 bow · E pick up/drink · Q eat</p>
+      </header>
+
+      <div className="relative" data-testid="arena">
+        <PhaserGame scene="arena" data={data} onEvent={onEvent} />
+
+        {hud && (
+          <>
+            <div className="pointer-events-none absolute top-3 left-3 space-y-1 rounded-md bg-black/55 p-2">
+              <Bar label="Health" value={hud.hp} color={hud.hp < 30 ? "bg-red-500" : "bg-red-400"} />
+              <Bar label="Hunger" value={hud.hunger} color="bg-amber-400" />
+              <Bar label="Thirst" value={hud.thirst} color="bg-sky-400" />
+              <Bar label="Stamina" value={hud.stamina} max={hud.maxStamina} color="bg-emerald-400" />
+            </div>
+            <div className="pointer-events-none absolute top-3 right-3 rounded-md bg-black/55 p-2 text-right">
+              <p className="font-pixel text-[10px] text-amber-300" data-testid="hud-alive">
+                {hud.alive} left
+              </p>
+              <p className="font-pixel mt-1 text-[8px] text-stone-300">{clock}</p>
+              {hud.closing && <p className="font-pixel mt-1 text-[8px] text-orange-400">Fire closing in</p>}
+            </div>
+            <div className="pointer-events-none absolute bottom-3 left-3 flex gap-2 rounded-md bg-black/55 p-2 text-xs text-stone-200">
+              <span className={`rounded-sm px-2 py-1 ${hud.equipped === "melee" ? "bg-amber-400/30 ring-1 ring-amber-400" : ""}`}>1 · {WEAPON_NAMES[hud.melee]}</span>
+              <span className={`rounded-sm px-2 py-1 ${hud.equipped === "bow" ? "bg-amber-400/30 ring-1 ring-amber-400" : ""} ${hud.hasBow ? "" : "opacity-40"}`}>
+                2 · Bow {hud.hasBow ? `(${hud.arrows})` : ""}
+              </span>
+              <span className="px-2 py-1">Food {hud.food}</span>
+              <span className="px-2 py-1">Kills {hud.kills}</span>
+            </div>
+            {hud.hint && (
+              <p className="font-pixel pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-sm bg-black/70 px-3 py-1.5 text-[9px] text-amber-200">{hud.hint}</p>
+            )}
+            {hud.phase === "countdown" && (
+              <div className="pointer-events-none absolute inset-x-0 top-[12%] flex flex-col items-center gap-3" data-testid="countdown">
+                <p className="font-pixel text-6xl text-amber-300 drop-shadow-[0_4px_0_rgba(0,0,0,0.8)]">{hud.countdown}</p>
+                <p className="font-pixel rounded-sm bg-black/60 px-3 py-2 text-[9px] text-stone-200">Stay on your plate until the gong</p>
+              </div>
+            )}
+          </>
+        )}
+
+        <ul className="pointer-events-none absolute right-3 bottom-3 max-w-xs space-y-1 text-right" data-testid="kill-feed">
+          {feed.map((f) => (
+            <li key={f.id} className="rounded-sm bg-black/60 px-2 py-1 text-xs text-stone-200">
+              <span className="font-pixel mr-1 text-[8px] text-red-400">BOOM</span>
+              {f.text}
+            </li>
+          ))}
+        </ul>
+        {message && (
+          <p className="font-pixel pointer-events-none absolute top-24 left-1/2 max-w-md -translate-x-1/2 rounded-sm bg-black/75 px-3 py-2 text-center text-[9px] leading-relaxed text-stone-100">
+            {message}
+          </p>
+        )}
+
+        {result && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/80 p-6" data-testid="games-result" data-won={result.won}>
+            <div className="max-w-md space-y-4 text-center">
+              {result.won ? (
+                <>
+                  <p className="font-pixel text-[10px] tracking-[0.3em] text-amber-400 uppercase">Victor</p>
+                  <h2 className="font-pixel text-lg leading-relaxed text-amber-300">
+                    {tributeName}, Victor of the {ordinal(data.gamesNumber)} Hunger Games
+                  </h2>
+                </>
+              ) : (
+                <>
+                  <p className="font-pixel text-[10px] tracking-[0.3em] text-red-400 uppercase">Fallen</p>
+                  <h2 className="font-pixel text-lg leading-relaxed text-stone-100">{tributeName}</h2>
+                  <p className="text-stone-300">{result.causeOfDeath ?? "Fell in the arena"}.</p>
+                </>
+              )}
+              <dl className="grid grid-cols-3 gap-2 text-sm">
+                <div className="rounded-sm bg-white/5 p-2">
+                  <dt className="text-xs text-muted-foreground">Placement</dt>
+                  <dd className="font-pixel mt-1 text-amber-200">{ordinal(result.placement)}</dd>
+                </div>
+                <div className="rounded-sm bg-white/5 p-2">
+                  <dt className="text-xs text-muted-foreground">Kills</dt>
+                  <dd className="font-pixel mt-1 text-amber-200">{result.kills}</dd>
+                </div>
+                <div className="rounded-sm bg-white/5 p-2">
+                  <dt className="text-xs text-muted-foreground">Days</dt>
+                  <dd className="font-pixel mt-1 text-amber-200">{result.daysSurvived}</dd>
+                </div>
+              </dl>
+              {rewards?.won && (
+                <p className="text-sm text-amber-100">
+                  +{rewards.experience} experience · +{rewards.fame} fame
+                </p>
+              )}
+              {rewards && !rewards.won && (
+                <p className="text-sm text-stone-400">
+                  {rewards.accountReset ? "Your account's experience and fame are lost. Your victors live on." : "A cannon sounds for you. The Capitol moves on."}
+                </p>
+              )}
+              {saveError && <p className="text-sm text-destructive">{saveError}</p>}
+              <Button size="lg" disabled={!rewards && !saveError} onClick={() => router.refresh()}>
+                {result.won ? "Return home and be reaped again" : "A new Reaping"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

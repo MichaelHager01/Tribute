@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { aiFor } from "@/ai/usage";
 import { SignOutButton } from "@/components/auth/SignOutButton";
 import { DistrictDeclaration } from "@/components/play/DistrictDeclaration";
+import { ArenaGame } from "@/components/play/ArenaGame";
 import { InterviewStage } from "@/components/play/InterviewStage";
 import { ReapingCutscene } from "@/components/play/ReapingCutscene";
 import { TrainingCenter } from "@/components/play/TrainingCenter";
@@ -11,7 +12,7 @@ import { appearanceSchema, type Gender } from "@/content/appearance";
 import { ordinal } from "@/content/arenas";
 import { getDistrict } from "@/content/districts";
 import { escortFor } from "@/content/escorts";
-import { getOrCreateInterview, getTrainingState } from "@/db/queries/run";
+import { getOrCreateInterview, getTrainingState, startGames } from "@/db/queries/run";
 import { getOrCreateActiveTribute } from "@/db/queries/tributes";
 import { BACKSTORY_PHASES } from "@/game/rules/phases";
 import { generateRoster } from "@/game/rules/roster";
@@ -85,8 +86,45 @@ async function CurrentPhase() {
       );
       break;
     }
+    case "games": {
+      const started = await startGames(tribute);
+      const roster = generateRoster(started.seed, { district: district.number, gender });
+      screen = appearance.success && (
+        <ArenaGame
+          tributeName={tribute.name}
+          data={{
+            seed: started.seed,
+            gamesNumber: started.gamesNumber,
+            entrants: [
+              {
+                id: "player",
+                name: tribute.name,
+                district: district.number,
+                isPlayer: true,
+                age: tribute.age,
+                build: appearance.data.build,
+                skills: tribute.skills,
+                traits: tribute.traits,
+                appearance: appearance.data,
+              },
+              ...roster.map((r) => ({
+                id: r.id,
+                name: r.name,
+                district: r.district,
+                isPlayer: false,
+                age: r.age,
+                build: r.appearance.build,
+                skills: r.skills,
+                appearance: r.appearance,
+              })),
+            ],
+          }}
+        />
+      );
+      break;
+    }
     default:
-      screen = <p className="p-8 text-muted-foreground">The arena is being built.</p>;
+      screen = null;
   }
 
   return (

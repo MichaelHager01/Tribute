@@ -123,4 +123,28 @@ test("pre-Games flow: district, creator, Reaping, Training Center, and resume", 
   await expect(page.getByTestId("capitol-feed").locator("li").first()).toBeVisible();
   await page.getByRole("button", { name: "Enter the arena" }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "games");
+
+  // 5. The 74th arena: launch countdown, then stepping off the plate early sets off the mines.
+  const arena = page.getByTestId("arena");
+  await expect(arena.locator("canvas")).toBeVisible();
+  await expect(page.getByTestId("countdown")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("hud-alive")).toHaveText("24 left");
+  await arena.locator("canvas").click();
+  await page.keyboard.down("s");
+  await page.waitForTimeout(150);
+  await page.keyboard.up("s");
+  await expect(page.getByText(/The ground is mined/)).toBeVisible();
+  await page.keyboard.down("s");
+  await page.waitForTimeout(300);
+  await page.keyboard.up("s");
+  const result = page.getByTestId("games-result");
+  await expect(result).toBeVisible({ timeout: 10_000 });
+  await expect(result).toHaveAttribute("data-won", "false");
+  await expect(result).toContainText("Stepped off the plate before the gong");
+  await expect(result).toContainText("24th");
+  await result.getByRole("button", { name: "A new Reaping" }).click();
+
+  // The fallen tribute is saved; the player is reaped again as a brand-new tribute.
+  await expect(phase(page)).toHaveAttribute("data-phase", "district");
+  await expect(page.getByTestId("welcome")).toHaveText("Welcome, Wren of Eleven");
 });

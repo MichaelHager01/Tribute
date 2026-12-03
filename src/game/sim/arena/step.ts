@@ -1,0 +1,503 @@
+import { Rng } from "../rng";
+import type { Vec2 } from "../state";
+import { type ArenaMap, nearWater, Tile, tileAt, walkableAt } from "./map";
+import { findPath, lineOfSight, nearestWalkable } from "./pathfinding";
+import {
+  type ArenaItem,
+  type ArenaState,
+  type ArenaTribute,
+  BOW,
+  CLOSE_IN_DURATION,
+  CLOSE_IN_TICK,
+  CONVERGE_TICK,
+  COUNTDOWN_TICKS,
+  DAY_TICKS,
+  DAYLIGHT_TICKS,
+  MELEE,
+  type PlayerInput,
+} from "./types";
+
+const HUNGER_PER_TICK = 100 / (DAY_TICKS * 2.2);
+const THIRST_PER_TICK = 100 / (DAY_TICKS * 1.4);
+const FOOT = 0.28;
+const PICKUP_REACH = 1.1;
+const THINK_EVERY = 8;
+
+const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
+const angleTo = (a: Vec2, b: Vec2) => Math.atan2(b.y - a.y, b.x - a.x);
+const angleDiff = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+export function isNight(tick: number): boolean {
+  return tick % DAY_TICKS >= DAYLIGHT_TICKS;
+}
+
+export function dayNumber(tick: number): number {
+  return Math.floor(tick / DAY_TICKS) + 1;
+}
+
+export function aliveCount(state: ArenaState): number {
+  return state.tributes.reduce((n, t) => n + (t.alive ? 1 : 0), 0);
+}
+
+function canWalk(map: ArenaMap, x: number, y: number): boolean {
+  return (
+    walkableAt(map, x - FOOT, y - FOOT) && walkableAt(map, x + FOOT, y - FOOT) && walkableAt(map, x - FOOT, y + FOOT) && walkableAt(map, x + FOOT, y + FOOT)
+  );
+}
+
+/** Moves with tile collision, sliding along walls. Returns true if any movement happened. */
+function move(map: ArenaMap, t: ArenaTribute, dx: number, dy: number): boolean {
+  const slow = tileAt(map, t.pos.x, t.pos.y) === Tile.Wheat ? 0.8 : 1;
+  dx *= slow;
+  dy *= slow;
+  let moved = false;
+  if (dx && canWalk(map, t.pos.x + dx, t.pos.y)) {
+    t.pos.x += dx;
+    moved = true;
+  }
+  if (dy && canWalk(map, t.pos.x, t.pos.y + dy)) {
+    t.pos.y += dy;
+    moved = true;
+  }
+  return moved;
+}
+
+function speedOf(t: ArenaTribute): number {
+  return t.speed * (t.sprinting ? 1.6 : 1) * (t.hp < 30 ? 0.85 : 1);
+}
+
+function damage(state: ArenaState, target: ArenaTribute, amount: number, attacker?: ArenaTribute) {
+  if (!target.alive) return;
+  target.hp -= amount;
+  target.hurtTicks = 6;
+  state.events.push({ type: "hit", targetId: target.id, attackerId: attacker?.id, damage: Math.round(amount) });
+  if (attacker && !target.isPlayer) target.ai.targetId = attacker.id;
+  if (target.hp <= 0) kill(state, target, attacker ? `Killed by ${attacker.name}, District ${attacker.district}` : "Wounds", attacker);
+}
+
+function drop(state: ArenaState, t: ArenaTribute, kind: ArenaItem["kind"], amount = 1) {
+  const a = (state.nextId * 2.399) % (Math.PI * 2);
+  state.items.push({ id: state.nextId++, kind, pos: { x: t.pos.x + Math.cos(a) * 0.5, y: t.pos.y + Math.sin(a) * 0.5 }, amount });
+}
+
+function kill(state: ArenaState, t: ArenaTribute, cause: string, killer?: ArenaTribute) {
+  if (!t.alive) return;
+  t.placement = aliveCount(state);
+  t.alive = false;
+  t.hp = 0;
+  t.causeOfDeath = cause;
+  t.killedBy = killer?.name;
+  t.diedTick = state.tick;
+  if (killer) killer.kills++;
+  if (t.melee !== "none") drop(state, t, t.melee);
+  if (t.hasBow) drop(state, t, "bow");
+  if (t.arrows > 0) drop(state, t, "arrows", t.arrows);
+  if (t.food > 0) drop(state, t, "food", t.food);
+  state.events.push({ type: "cannon", tributeId: t.id, name: t.name, district: t.district, cause, killerId: killer?.id });
+}
+
+function meleeAttack(state: ArenaState, rng: Rng, t: ArenaTribute) {
+  const w = MELEE[t.melee];
+  t.cooldown = w.cooldown;
+  state.events.push({ type: "swing", tributeId: t.id, angle: t.angle });
+  let best: ArenaTribute | undefined;
+  let bestD = Infinity;
+  for (const o of state.tributes) {
+    if (o === t || !o.alive) continue;
+    const d = dist(t.pos, o.pos);
+    if (d <= w.reach + 0.3 && angleDiff(angleTo(t.pos, o.pos), t.angle) <= 1.05 && d < bestD) {
+      best = o;
+      bestD = d;
+    }
+  }
+  if (best) damage(state, best, w.damage * t.strength * (1 + 0.12 * (t.skills[w.skill] ?? 0)) * rng.range(0.85, 1.15), t);
+}
+
+function shoot(state: ArenaState, rng: Rng, t: ArenaTribute) {
+  if (!t.hasBow || t.arrows <= 0) return;
+  const archery = t.skills.archery ?? 0;
+  t.arrows--;
+  t.cooldown = Math.max(10, BOW.baseCooldown - 2 * archery);
+  const spread = Math.max(0.03, BOW.baseSpread - 0.045 * archery);
+  const a = t.angle + rng.range(-spread, spread);
+  state.projectiles.push({
+    id: state.nextId++,
+    ownerId: t.id,
+    pos: { x: t.pos.x + Math.cos(a) * 0.5, y: t.pos.y + Math.sin(a) * 0.5 },
+    vel: { x: Math.cos(a) * BOW.speed, y: Math.sin(a) * BOW.speed },
+    ttl: BOW.ttl,
+    damage: BOW.damage * (1 + 0.1 * archery),
+  });
+}
+
+function attack(state: ArenaState, rng: Rng, t: ArenaTribute) {
+  if (t.cooldown > 0 || state.phase !== "running") return;
+  if (t.equipped === "bow" && t.hasBow && t.arrows > 0) shoot(state, rng, t);
+  else meleeAttack(state, rng, t);
+}
+
+function pickUp(state: ArenaState, t: ArenaTribute, item: ArenaItem): boolean {
+  switch (item.kind) {
+    case "bow":
+      if (t.hasBow) return false;
+      t.hasBow = true;
+      if (!t.isPlayer && t.arrows > 0) t.equipped = "bow";
+      break;
+    case "arrows":
+      t.arrows += item.amount;
+      break;
+    case "food":
+      t.food += item.amount;
+      break;
+    case "berries":
+      t.hunger = Math.min(100, t.hunger + 18);
+      break;
+    case "backpack":
+      t.food += 2;
+      if (t.hasBow) t.arrows += 3;
+      break;
+    default:
+      if (MELEE[item.kind].rank <= MELEE[t.melee].rank && t.melee !== "none") return false;
+      if (t.melee !== "none") drop(state, t, t.melee);
+      t.melee = item.kind;
+  }
+  state.items = state.items.filter((i) => i !== item);
+  state.events.push({ type: "pickup", tributeId: t.id, kind: item.kind, amount: item.amount });
+  return true;
+}
+
+function nearestItem(state: ArenaState, pos: Vec2, maxD: number, filter: (i: ArenaItem) => boolean = () => true) {
+  let best: ArenaItem | undefined;
+  let bestD = maxD;
+  for (const i of state.items) {
+    const d = dist(pos, i.pos);
+    if (d <= bestD && filter(i)) {
+      best = i;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+function wantsItem(t: ArenaTribute, i: ArenaItem): boolean {
+  if (i.kind === "bow") return !t.hasBow;
+  if (i.kind === "arrows") return t.hasBow || t.arrows < 6;
+  if (i.kind === "food" || i.kind === "backpack") return true;
+  if (i.kind === "berries") return t.hunger < 85;
+  return MELEE[i.kind].rank > MELEE[t.melee].rank;
+}
+
+function eat(t: ArenaTribute): boolean {
+  if (t.food <= 0 || t.hunger > 92) return false;
+  t.food--;
+  t.hunger = Math.min(100, t.hunger + 40);
+  return true;
+}
+
+// --- Computer-controlled tributes -------------------------------------------------------------
+
+function allies(state: ArenaState, a: ArenaTribute, b: ArenaTribute): boolean {
+  // The Career pack holds together until about eight tributes are left (plan 5.5).
+  return a.ai.personality === "career" && b.ai.personality === "career" && !a.isPlayer && !b.isPlayer && aliveCount(state) > 8;
+}
+
+function setGoal(map: ArenaMap, t: ArenaTribute, goal: Vec2, kind: ArenaTribute["ai"]["goalKind"]) {
+  t.ai.goal = goal;
+  t.ai.goalKind = kind;
+  t.ai.path = findPath(map, t.pos, goal) ?? [];
+  t.ai.repathIn = 60;
+}
+
+function randomGoal(map: ArenaMap, rng: Rng, around: Vec2, minR: number, maxR: number): Vec2 {
+  for (let i = 0; i < 30; i++) {
+    const a = rng.range(0, Math.PI * 2);
+    const r = rng.range(minR, maxR);
+    const p = { x: around.x + Math.cos(a) * r, y: around.y + Math.sin(a) * r };
+    const w = nearestWalkable(map, p, 3);
+    if (w) return { x: w.x + 0.5, y: w.y + 0.5 };
+  }
+  return { ...map.center };
+}
+
+function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
+  const night = isNight(state.tick);
+  const vision = night ? 5 : 9;
+  const sinceStart = state.tick - COUNTDOWN_TICKS;
+  const enemies = state.tributes.filter(
+    (o) => o !== t && o.alive && !allies(state, t, o) && dist(t.pos, o.pos) <= vision && lineOfSight(map, t.pos, o.pos),
+  );
+  enemies.sort((a, b) => dist(t.pos, a.pos) - dist(t.pos, b.pos));
+  const nearest = enemies[0];
+  const armed = t.melee !== "none" || (t.hasBow && t.arrows > 0);
+  const converge = state.tick > CONVERGE_TICK;
+  const retaliate = t.ai.targetId ? state.tributes.find((o) => o.id === t.ai.targetId && o.alive && dist(t.pos, o.pos) < vision + 3) : undefined;
+
+  if (t.hunger < 55) eat(t);
+
+  // Flee when badly hurt.
+  if (t.hp < 30 && nearest && dist(t.pos, nearest.pos) < 7 && !converge) {
+    const away = angleTo(nearest.pos, t.pos);
+    t.ai.targetId = undefined;
+    return setGoal(map, t, randomGoal(map, rng, { x: t.pos.x + Math.cos(away) * 9, y: t.pos.y + Math.sin(away) * 9 }, 0, 3), "flee");
+  }
+
+  const aggressive =
+    t.ai.personality === "career" ||
+    converge ||
+    (t.ai.personality === "opportunist" && nearest && (nearest.hp < 50 || (armed && nearest.melee === "none")));
+  // During the bloodbath even Careers grab supplies first and only fight what's right next to them.
+  const bloodbath = sinceStart < 50 * 20;
+  const closeEnough = !bloodbath || (nearest && dist(t.pos, nearest.pos) < 3);
+  const target = retaliate ?? (nearest && aggressive && closeEnough && (armed || converge || t.ai.personality === "career") ? nearest : undefined);
+  if (target) {
+    t.ai.targetId = target.id;
+    t.ai.goalKind = "hunt";
+    t.ai.goal = { ...target.pos };
+    t.ai.path = dist(t.pos, target.pos) < 3 && lineOfSight(map, t.pos, target.pos) ? [] : (findPath(map, t.pos, target.pos, 2500) ?? []);
+    return;
+  }
+  t.ai.targetId = undefined;
+
+  // Shy tributes back away from anyone close.
+  if (nearest && dist(t.pos, nearest.pos) < 4 && (t.ai.personality === "loner" || t.ai.personality === "survivalist")) {
+    const away = angleTo(nearest.pos, t.pos);
+    return setGoal(map, t, randomGoal(map, rng, { x: t.pos.x + Math.cos(away) * 8, y: t.pos.y + Math.sin(away) * 8 }, 0, 3), "flee");
+  }
+
+  if (t.thirst < 45 && t.ai.goalKind !== "water") {
+    let best = map.shore[0];
+    for (const s of map.shore) if (dist(t.pos, s) < dist(t.pos, best)) best = s;
+    return setGoal(map, t, best, "water");
+  }
+
+  if (t.hunger < 50 && t.food === 0 && t.ai.goalKind !== "food") {
+    const food = nearestItem(state, t.pos, 25, (i) => i.kind === "food" || i.kind === "berries" || i.kind === "backpack");
+    if (food) return setGoal(map, t, food.pos, "food");
+  }
+
+  // The bloodbath: Careers and some opportunists go for the Cornucopia, everyone grabs what's close.
+  if (sinceStart < 40 * 20) {
+    const greedy = t.ai.personality === "career" || (t.ai.personality === "opportunist" && rng.chance(0.35));
+    const range = greedy ? 14 : 5;
+    const loot = nearestItem(state, t.pos, range, (i) => wantsItem(t, i) && dist(i.pos, map.center) < 13);
+    if (loot) return setGoal(map, t, loot.pos, "loot");
+    if (!greedy && t.ai.goalKind !== "wander") return setGoal(map, t, randomGoal(map, rng, map.center, 20, 40), "wander");
+  }
+
+  if (converge) {
+    const r = Math.min(8, state.safeRadius * 0.5);
+    if (t.ai.goalKind !== "converge" || dist(t.pos, map.center) > r + 2) return setGoal(map, t, randomGoal(map, rng, map.center, 0, r), "converge");
+  }
+
+  const loot = nearestItem(state, t.pos, 8, (i) => wantsItem(t, i));
+  if (loot && t.ai.goalKind !== "loot") return setGoal(map, t, loot.pos, "loot");
+
+  if (!t.ai.goal || t.ai.path.length === 0 || t.ai.goalKind === "flee" || t.ai.goalKind === "loot" || t.ai.goalKind === "food") {
+    const goal =
+      t.ai.personality === "career"
+        ? randomGoal(map, rng, map.center, 4, 26)
+        : t.ai.personality === "survivalist"
+          ? randomGoal(map, rng, rng.pick(map.shore), 2, 8)
+          : randomGoal(map, rng, t.pos, 6, 18);
+    setGoal(map, t, goal, "wander");
+  }
+}
+
+function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
+  t.sprinting = false;
+  const target = t.ai.targetId ? state.tributes.find((o) => o.id === t.ai.targetId) : undefined;
+  if (target?.alive) {
+    const d = dist(t.pos, target.pos);
+    t.angle = angleTo(t.pos, target.pos);
+    const reach = MELEE[t.melee].reach;
+    const canShoot = t.hasBow && t.arrows > 0 && d >= 2.5 && d <= 9 && lineOfSight(map, t.pos, target.pos);
+    t.equipped = canShoot ? "bow" : "melee";
+    if (canShoot || d <= reach + 0.2) {
+      t.moving = false;
+      attack(state, rng, t);
+      return;
+    }
+    t.sprinting = d < 6 && t.stamina > 30;
+    if (t.ai.path.length === 0 || d < 3) {
+      t.moving = move(map, t, Math.cos(t.angle) * speedOf(t), Math.sin(t.angle) * speedOf(t));
+      return;
+    }
+  }
+
+  // Pick up anything useful underfoot, drink when at the water.
+  const item = nearestItem(state, t.pos, 0.8, (i) => wantsItem(t, i));
+  if (item) pickUp(state, t, item);
+  if (t.thirst < 85 && nearWater(map, t.pos)) {
+    t.thirst = 100;
+    if (t.ai.goalKind === "water") {
+      t.ai.goal = undefined;
+      t.ai.path = [];
+    }
+  }
+
+  const next = t.ai.path[0];
+  if (!next) {
+    t.moving = false;
+    return;
+  }
+  const d = dist(t.pos, next);
+  if (d < 0.15) {
+    t.ai.path.shift();
+    return;
+  }
+  t.angle = angleTo(t.pos, next);
+  t.sprinting = t.ai.goalKind === "flee" && t.stamina > 20;
+  const step = Math.min(d, speedOf(t));
+  t.moving = move(map, t, Math.cos(t.angle) * step, Math.sin(t.angle) * step);
+  if (!t.moving) t.ai.path = [];
+}
+
+// --- Player --------------------------------------------------------------------------------
+
+function drivePlayer(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute, input: PlayerInput) {
+  if (input.aim !== undefined) t.angle = input.aim;
+  if (input.equip) t.equipped = input.equip === "bow" && t.hasBow ? "bow" : "melee";
+  const mx = input.move?.x ?? 0;
+  const my = input.move?.y ?? 0;
+  const len = Math.hypot(mx, my);
+  t.sprinting = !!input.sprint && len > 0 && t.stamina > 5;
+  if (len > 0) {
+    const s = speedOf(t);
+    const before = { ...t.pos };
+    t.moving = move(map, t, (mx / len) * s, (my / len) * s);
+    if (state.phase === "countdown" && t.moving) {
+      // Stepping off the plate before the gong sets off the mines.
+      t.plateWarnings++;
+      if (t.plateWarnings === 1) {
+        t.pos = before;
+        state.events.push({ type: "warning", text: "Don't step off your plate before the gong. The ground is mined." });
+      } else if (dist(before, t.pos) > 0) {
+        kill(state, t, "Stepped off the plate before the gong");
+      }
+    }
+  } else t.moving = false;
+  if (input.attack) attack(state, rng, t);
+  if (input.eat && !eat(t)) state.events.push({ type: "message", text: t.food > 0 ? "You're not hungry." : "You have no food." });
+  if (input.interact) {
+    const item = nearestItem(state, t.pos, PICKUP_REACH);
+    if (item && pickUp(state, t, item)) return;
+    if (item) state.events.push({ type: "message", text: "You already have something better." });
+    else if (nearWater(map, t.pos)) {
+      t.thirst = 100;
+      state.events.push({ type: "message", text: "You drink." });
+    }
+  }
+}
+
+// --- Step ----------------------------------------------------------------------------------
+
+/**
+ * Advances the arena one 20 Hz tick. Deterministic for the same map, starting state, and
+ * inputs. Mutates `state` in place for speed (24 tributes, pathfinding) and returns it.
+ */
+export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput = {}): ArenaState {
+  if (state.phase === "over") return state;
+  const rng = new Rng(0);
+  rng.setState(state.rngState);
+  state.events = [];
+  state.tick++;
+
+  if (state.phase === "countdown" && state.tick >= COUNTDOWN_TICKS) {
+    state.phase = "running";
+    state.events.push({ type: "message", text: "The gong sounds. Let the 74th Hunger Games begin!" });
+  }
+
+  if (state.tick >= CLOSE_IN_TICK) {
+    const progress = Math.min(1, (state.tick - CLOSE_IN_TICK) / CLOSE_IN_DURATION);
+    const before = state.safeRadius;
+    state.safeRadius = 48 - 44 * progress;
+    if (before === Infinity) state.events.push({ type: "message", text: "Fire sweeps in from the edges. The Gamemakers are driving everyone together." });
+  }
+
+  for (const t of state.tributes) {
+    if (!t.alive) continue;
+    if (t.cooldown > 0) t.cooldown--;
+    if (t.hurtTicks > 0) t.hurtTicks--;
+
+    if (t.isPlayer) drivePlayer(map, state, rng, t, input);
+    else if (state.phase === "running") {
+      if (--t.ai.thinkIn <= 0) {
+        t.ai.thinkIn = THINK_EVERY;
+        think(map, state, rng, t);
+      }
+      driveNpc(map, state, rng, t);
+    }
+    if (!t.alive) continue;
+
+    // Needs.
+    if (state.phase === "running") {
+      t.hunger = Math.max(0, t.hunger - HUNGER_PER_TICK * (t.sprinting ? 1.5 : 1));
+      t.thirst = Math.max(0, t.thirst - THIRST_PER_TICK * (t.sprinting ? 1.8 : 1));
+      if (t.hunger <= 0) damage(state, t, 0.03);
+      if (t.thirst <= 0) damage(state, t, 0.06);
+      if (t.hp < t.maxHp && t.hunger > 40 && t.thirst > 40 && t.hurtTicks === 0) t.hp = Math.min(t.maxHp, t.hp + 0.015);
+      if (state.safeRadius < Infinity && dist(t.pos, map.center) > state.safeRadius) damage(state, t, 0.4);
+      if (!t.alive) {
+        t.causeOfDeath = t.thirst <= 0 ? "Thirst" : t.hunger <= 0 ? "Starvation" : "Caught by the Gamemakers' fire";
+        const cannon = state.events.findLast((e) => e.type === "cannon" && e.tributeId === t.id);
+        if (cannon && cannon.type === "cannon") cannon.cause = t.causeOfDeath;
+      }
+    }
+    t.stamina = t.sprinting ? Math.max(0, t.stamina - 0.5) : Math.min(t.maxStamina, t.stamina + 0.3);
+  }
+
+  // Arrows.
+  for (const p of state.projectiles) {
+    p.pos.x += p.vel.x;
+    p.pos.y += p.vel.y;
+    p.ttl--;
+    const hit = state.tributes.find((t) => t.alive && t.id !== p.ownerId && dist(t.pos, p.pos) < 0.45);
+    if (hit) {
+      damage(state, hit, p.damage * rng.range(0.85, 1.15), state.tributes.find((t) => t.id === p.ownerId));
+      p.ttl = -1;
+    } else if (p.ttl <= 0 || (!walkableAt(map, p.pos.x, p.pos.y) && tileAt(map, p.pos.x, p.pos.y) !== Tile.Water)) {
+      if (walkableAt(map, p.pos.x - p.vel.x, p.pos.y - p.vel.y)) {
+        state.items.push({ id: state.nextId++, kind: "arrows", pos: { x: p.pos.x - p.vel.x, y: p.pos.y - p.vel.y }, amount: 1 });
+      }
+      p.ttl = -1;
+    }
+  }
+  state.projectiles = state.projectiles.filter((p) => p.ttl >= 0);
+
+  const alive = aliveCount(state);
+  const player = state.tributes.find((t) => t.isPlayer);
+  if (alive <= 1 || (player && !player.alive)) {
+    state.phase = "over";
+    const winner = state.tributes.find((t) => t.alive);
+    if (alive <= 1 && winner) {
+      winner.placement = 1;
+      state.winnerId = winner.id;
+    }
+  }
+
+  state.rngState = rng.getState();
+  return state;
+}
+
+export type GamesResult = {
+  won: boolean;
+  placement: number;
+  kills: number;
+  causeOfDeath: string | null;
+  killedBy: string | null;
+  daysSurvived: number;
+};
+
+export function playerResult(state: ArenaState): GamesResult | null {
+  const p = state.tributes.find((t) => t.isPlayer);
+  if (!p || state.phase !== "over") return null;
+  const won = state.winnerId === p.id;
+  return {
+    won,
+    placement: won ? 1 : (p.placement ?? aliveCount(state) + 1),
+    kills: p.kills,
+    causeOfDeath: won ? null : (p.causeOfDeath ?? null),
+    killedBy: won ? null : (p.killedBy ?? null),
+    daysSurvived: dayNumber(p.diedTick ?? state.tick),
+  };
+}

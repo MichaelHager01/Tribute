@@ -2,14 +2,30 @@
 
 This is a browser game based on the series, "The Hunger Games". In this game, the user is reaped as a tribute from their district, customizes them, trains in the Training Center, is interviewed by Caesar Flickerman, and then fights to survive in a top-down 2D arena picked at random from 20 Hunger Games arenas. I am building it using Next.js, TypeScript, Phaser, and Postgres as a private, invite-only fan project for my friends and me.
 
-# Pre-Games Flow
+# Game Flow
 
 After logging in, a new player goes through the same steps a tribute does in the books, and the game saves their tribute and progress after each one, so leaving and coming back picks up right where they left off.
 
 1. **District declaration:** the Capitol assigns the tribute to District 10, 11, or 12 at random.
 2. **Tribute creation:** a body-style creator with a large live preview in 16-bit pixel art. The player picks body type, build, height, face, eyes, hair, skin, and reaping clothes, and gives the tribute an original name, age, and gender. This screen also shows the tribute's district and the starting skills they rolled.
 3. **The Reaping:** a short cutscene in the district square. The escort draws the name from the reaping ball, and the customized tribute walks up the aisle to the stage between two Peacekeepers.
-4. **The Training Center:** the underground gym, with stations and trainers around the floor, the other 23 tributes training in matching uniforms, and the Gamemakers watching from their balcony above a banquet table.
+4. **The Training Center:** the underground gym, with stations and trainers around the floor, the other 23 tributes training in matching uniforms, and the Gamemakers watching from their balcony above a banquet table. The player has 12 training hours to spend at the stations. Learning a new skill costs 2 hours, and each level after that costs one more hour.
+5. **The interview:** Caesar Flickerman asks three questions, the player types their answers, and the crowd reacts. The answers are scored, and those scores set the tribute's starting popularity.
+6. **The Games:** the 74th arena, played top-down in real time. Tributes launch from metal plates around the Cornucopia, then fight, hide, hunt for food, and find water until one is left. A cannon sounds for every tribute who falls. The Games end with a victory screen or a death screen.
+
+There is also a **backstory** page where the player writes their tribute's story in their own words. The game reads it and picks up to two background traits from a fixed list, like Hunter or Swimmer, and each one gives a small bonus.
+
+# The Arena
+
+The arena simulation lives in _src/game/sim/arena_ and has no Phaser code in it, so the same Games plays out the same way every time from the same seed and inputs. The map is the 74th arena from the books: the Cornucopia on an open plain, forest all around, a lake with a stream running out of it, a field of tall grain, and a cave in a rocky outcrop.
+
+- **Health, hunger, thirst, and stamina** all run down over time. Eat rations and berries, and drink at the lake or the stream.
+- **Combat:** melee weapons (knife, spear, sword, axe, trident) and a bow with arrows. Better skills mean more damage, and for the bow, faster shots and better aim.
+- **Computer tributes** each have a personality: Careers hunt in a pack until about eight tributes are left, loners hide, survivalists stay near water, and opportunists pick their fights. They find their way around the map with A* pathfinding.
+- **Day and night:** a day is about four real minutes. At night the arena gets dark, and tributes can't see as far.
+- **Ending:** after about 15 minutes the remaining tributes head for the Cornucopia, and after 19 minutes a ring of fire closes in, so every Games ends in under 30 minutes.
+
+When the Games end, the server saves the result. A win adds experience and fame to the account. A death wipes the account's experience and fame, but the account keeps any victors it already has.
 
 # Starting Skills
 
@@ -57,7 +73,7 @@ pnpm test        # Vitest unit tests
 pnpm test:e2e    # Playwright browser tests (needs pnpm db:setup first, and pnpm exec playwright install chromium the first time)
 ```
 
-The unit tests cover the seeded simulation, starting-skill rolls and their caps, the phase order, the name check, the computer-controlled roster, and the mock AI provider. The browser test signs up with an invite code and plays through the district declaration, tribute creation, the Reaping, and the Training Center, including signing out and back in to check that progress is saved.
+The unit tests cover the seeded simulation, starting-skill rolls and their caps, the phase order, the name check, the computer-controlled roster, training hours, interview scoring, background traits, and the arena: map layout, pathfinding, combat, hunger and thirst, and full Games between computer tributes ending inside 30 minutes. The browser test signs up with an invite code and plays through the whole flow: district declaration, tribute creation, the Reaping, training, the backstory, the interview, and the arena launch (stepping off the plate early to check the death screen), including signing out and back in to check that progress is saved.
 
 # Project Layout
 
@@ -68,13 +84,13 @@ The Next.js pages and API routes: sign-up and sign-in, `/play` (which shows whic
 The React screens for each phase, the sign-in forms, and the client-only component that loads Phaser.
 
 ### _src/game/sim_
-The game simulation, written in plain TypeScript with no Phaser code in it: a seeded random number generator, a fixed 20-updates-per-second loop, and the Training Center room. Keeping it separate from Phaser lets the same code run on a server later for multiplayer.
+The game simulation, written in plain TypeScript with no Phaser code in it: a seeded random number generator, a fixed 20-updates-per-second loop, the Training Center room, and the arena in _src/game/sim/arena_. Keeping it separate from Phaser lets the same code run on a server later for multiplayer.
 
 ### _src/game/rules_
-Game rules that run on the server: starting skills, phase order, name originality, tribute creation checks, and the roster of computer-controlled tributes.
+Game rules that run on the server: starting skills, phase order, name originality, tribute creation checks, training hours, interview scoring, the content check on player text, and the roster of computer-controlled tributes.
 
 ### _src/game/scenes_ and _src/game/render_
-The Phaser scenes (Reaping and Training Center) and the pixel-art renderer that draws each tribute from the same body, hair, and clothing parts in both the creator and the game.
+The Phaser scenes (Reaping, Training Center, and the arena) and the pixel-art renderer that draws each tribute from the same body, hair, and clothing parts in both the creator and the game.
 
 ### _src/content_
 Data files: districts and their skill profiles, skills, the 20 arenas, appearance options, escorts, traits, and the canon name list.

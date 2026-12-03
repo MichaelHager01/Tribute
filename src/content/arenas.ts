@@ -6,6 +6,8 @@ export type ArenaListing = {
   kind: "canon" | "generated";
   /** Only victors re-entering the Games can draw this arena. */
   victorsOnly?: boolean;
+  /** Playable now; the other arenas arrive in milestone 6. */
+  built?: boolean;
 };
 
 export const ARENAS: readonly ArenaListing[] = [
@@ -27,13 +29,16 @@ export const ARENAS: readonly ArenaListing[] = [
   { id: "g68-wasteland", gamesNumber: 68, name: "Wasteland", kind: "generated" },
   { id: "g70-reservoir", gamesNumber: 70, name: "Reservoir and dam", kind: "canon" },
   { id: "g72-pine-forest", gamesNumber: 72, name: "Pine forest", kind: "generated" },
-  { id: "g74-forest", gamesNumber: 74, name: "Forest and lake", kind: "canon" },
+  { id: "g74-forest", gamesNumber: 74, name: "Forest and lake", kind: "canon", built: true },
   { id: "g75-clock", gamesNumber: 75, name: "Third Quarter Quell", kind: "canon", victorsOnly: true },
 ];
 
+/** Arenas a brand-new tribute can draw: never the victors-only 75th, and only built arenas. */
 export function arenasForNewTribute(): ArenaListing[] {
-  return ARENAS.filter((a) => !a.victorsOnly);
+  return ARENAS.filter((a) => !a.victorsOnly && a.built);
 }
+
+export const DEFAULT_ARENA = ARENAS.find((a) => a.id === "g74-forest")!;
 
 export function ordinal(n: number): string {
   const tens = n % 100;

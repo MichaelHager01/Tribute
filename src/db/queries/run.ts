@@ -1,10 +1,11 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { InterviewAngle, InterviewScore } from "@/ai/schemas";
 import type { AIProvider } from "@/ai/types";
 import type { SkillId } from "@/content/skills";
 import { db } from "@/db";
-import { interviews, tributes, training } from "@/db/schema";
+import { ARENAS, DEFAULT_ARENA } from "@/content/arenas";
+import { games, gamesResults, interviews, profiles, tributes, training } from "@/db/schema";
 import { capScores, dominantAngle, INTERVIEW_QUESTIONS, startingPopularity } from "@/game/rules/interview";
 import { trainSkill, TRAINING_HOURS, hoursSpent } from "@/game/rules/training";
 import type { ActiveTribute } from "./tributes";
@@ -162,4 +163,72 @@ export async function interviewComplete(tribute: ActiveTribute): Promise<boolean
     .from(interviews)
     .where(and(eq(interviews.tributeId, tribute.id), eq(interviews.gamesId, tribute.currentGamesId)));
   return row?.n !== null && row?.n !== undefined;
+}
+
+// --- The Games ------------------------------------------------------------------------------
+
+/** Marks the Games as started. Until more arenas are built, every Games is held in the 74th. */
+export async function startGames(tribute: ActiveTribute): Promise<{ gamesNumber: number; seed: number }> {
+  if (!tribute.currentGamesId || !tribute.games) throw new Error("Tribute has no Games");
+  const built = ARENAS.find((a) => a.id === tribute.games!.arenaId)?.built;
+  await db
+    .update(games)
+    .set({
+      status: "in_progress",
+      startedAt: sql`coalesce(${games.startedAt}, now())`,
+      ...(built ? {} : { arenaId: DEFAULT_ARENA.id, gamesNumber: DEFAULT_ARENA.gamesNumber }),
+    })
+    .where(eq(games.id, tribute.currentGamesId));
+  return { gamesNumber: built ? tribute.games.gamesNumber : DEFAULT_ARENA.gamesNumber, seed: tribute.games.seed };
+}
+
+export type GamesRewards = { won: boolean; experience: number; fame: number; accountReset: boolean };
+
+/**
+ * Records the player's Games. Single-player results are computed in the browser (plan 8.4);
+ * the server bounds-checks them and applies the owner's progression rules: a win adds
+ * experience and fame, a non-victor's death wipes the account's progress except its victors.
+ */
+export async function finishGamesForUser(
+  userId: string,
+  result: { won: boolean; placement: number; kills: number; causeOfDeath: string | null; daysSurvived: number },
+): Promise<{ ok: true; rewards: GamesRewards } | { ok: false; error: string }> {
+  return db.transaction(async (tx) => {
+    const tribute = await lockActive(tx, userId);
+    if (!tribute || tribute.currentPhase !== "games" || !tribute.currentGamesId) return { ok: false as const, error: "These Games are already over." };
+    const [interview] = await tx
+      .select({ popularity: interviews.startingPopularity })
+      .from(interviews)
+      .where(and(eq(interviews.tributeId, tribute.id), eq(interviews.gamesId, tribute.currentGamesId)));
+    await tx.insert(gamesResults).values({
+      gamesId: tribute.currentGamesId,
+      tributeId: tribute.id,
+      placement: result.placement,
+      kills: result.kills,
+      causeOfDeath: result.causeOfDeath,
+      daysSurvived: result.daysSurvived,
+    });
+    await tx.update(games).set({ status: "completed", endedAt: new Date() }).where(eq(games.id, tribute.currentGamesId));
+    await tx
+      .update(tributes)
+      .set({ status: result.won ? "victor" : "fallen", currentPhase: "complete" })
+      .where(eq(tributes.id, tribute.id));
+
+    const [profile] = await tx.select().from(profiles).where(eq(profiles.userId, userId)).for("update");
+    let rewards: GamesRewards;
+    if (result.won) {
+      const experience = 150 + result.kills * 25 + result.daysSurvived * 10;
+      const fame = 25 + result.kills * 10 + Math.round((interview?.popularity ?? 0) / 4);
+      const total = profile.experience + experience;
+      await tx
+        .update(profiles)
+        .set({ experience: total, fame: profile.fame + fame, level: 1 + Math.floor(total / 200) })
+        .where(eq(profiles.userId, userId));
+      rewards = { won: true, experience, fame, accountReset: false };
+    } else {
+      await tx.update(profiles).set({ experience: 0, fame: 0, level: 1 }).where(eq(profiles.userId, userId));
+      rewards = { won: false, experience: 0, fame: 0, accountReset: profile.experience > 0 || profile.fame > 0 };
+    }
+    return { ok: true as const, rewards };
+  });
 }
