@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { submitBackstory } from "@/app/play/actions";
+import { continuePhase, submitBackstory } from "@/app/play/actions";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { BACKGROUND_TRAITS, MAX_TRAITS } from "@/content/traits";
 import { BACKSTORY_MAX } from "@/game/rules/content-check";
+import { usePhaseAction } from "./usePhaseAction";
 
 const PROMPTS = [
   "Who is your family?",
@@ -16,12 +17,25 @@ const PROMPTS = [
   "Why should the crowd remember you?",
 ];
 
-export function BackstoryEditor({ initial, initialTraits, tributeName }: { initial: string; initialTraits: string[]; tributeName: string }) {
+export function BackstoryEditor({
+  initial,
+  initialTraits,
+  tributeName,
+  step = false,
+}: {
+  initial: string;
+  initialTraits: string[];
+  tributeName: string;
+  /** Shown as the backstory phase (with a continue button) rather than the later edit page. */
+  step?: boolean;
+}) {
   const [text, setText] = useState(initial);
   const [traits, setTraits] = useState(initialTraits);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
+  const next = usePhaseAction();
+  const hasSaved = saved || (initial.trim().length > 0 && text === initial);
 
   return (
     <section className="mx-auto grid w-full max-w-5xl flex-1 gap-6 px-4 py-6 lg:grid-cols-[1fr_300px]">
@@ -44,7 +58,7 @@ export function BackstoryEditor({ initial, initialTraits, tributeName }: { initi
           <p className="font-pixel text-[10px] tracking-[0.3em] text-amber-400 uppercase">Backstory</p>
           <h1 className="mt-2 text-2xl font-semibold">Who was {tributeName} before the Reaping?</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Caesar will use this in the interview. The Capitol reads it and picks up to {MAX_TRAITS} background traits, each with a small bonus.
+            Caesar Flickerman will ask about it in your interview. The Capitol reads it and picks up to {MAX_TRAITS} background traits, each with a small bonus.
           </p>
         </header>
         <ul className="flex flex-wrap gap-2 text-xs text-stone-400">
@@ -74,17 +88,24 @@ export function BackstoryEditor({ initial, initialTraits, tributeName }: { initi
             {text.length}/{BACKSTORY_MAX}
           </span>
           <div className="flex gap-2">
-            <Link href="/play" className={buttonVariants({ variant: "ghost" })}>
-              Back
-            </Link>
-            <Button type="submit" disabled={pending || !text.trim()}>
+            {!step && (
+              <Link href="/play" className={buttonVariants({ variant: "ghost" })}>
+                Back
+              </Link>
+            )}
+            <Button type="submit" variant={step && hasSaved ? "outline" : "default"} disabled={pending || !text.trim()}>
               {pending ? "The Capitol is reading…" : "Save backstory"}
             </Button>
+            {step && (
+              <Button type="button" disabled={!hasSaved || next.pending} onClick={() => next.run(() => continuePhase("backstory"))}>
+                {next.pending ? "Heading to the square…" : "Continue to the Reaping"}
+              </Button>
+            )}
           </div>
         </div>
-        {error && (
+        {(error ?? next.error) && (
           <p role="status" className="text-sm text-destructive">
-            {error}
+            {error ?? next.error}
           </p>
         )}
       </form>

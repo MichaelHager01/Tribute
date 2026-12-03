@@ -73,14 +73,14 @@ export async function advanceTributePhase(userId: string, from: Phase, to: Phase
   return updated.length === 1;
 }
 
-/** Saves the creator choices and moves on to the Reaping. Inputs must already be validated. */
+/** Saves the creator choices and moves on to the backstory. Inputs must already be validated. */
 export async function saveTributeCreation(
   userId: string,
   input: { name: string; age: number; gender: Gender; appearance: Appearance },
 ): Promise<boolean> {
   const updated = await db
     .update(tributes)
-    .set({ ...input, currentPhase: "reaping" })
+    .set({ ...input, currentPhase: "backstory" })
     .where(and(eq(tributes.userId, userId), eq(tributes.status, "in_progress"), eq(tributes.currentPhase, "creation")))
     .returning({ id: tributes.id });
   return updated.length === 1;

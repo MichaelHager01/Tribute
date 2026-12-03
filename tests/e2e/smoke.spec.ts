@@ -3,6 +3,8 @@ import { expect, type Page, test } from "@playwright/test";
 // Needs Postgres running, migrations applied, and the INVITE_CODES seeded (`pnpm db:setup`).
 const INVITE_CODE = process.env.E2E_INVITE_CODE ?? "PANEM-74";
 const PASSWORD = "correct-horse-battery";
+const BACKSTORY =
+  "My little brother and I set snares for rabbits by the fence and swim in the river after the harvest. My token is a bent fishing hook our grandpa carved.";
 
 async function signUp(page: Page, email: string, name = "Wren of Eleven") {
   await page.goto("/sign-up");
@@ -40,7 +42,7 @@ test("sign-up rejects an invalid invite code", async ({ page }) => {
   await expect(page).toHaveURL(/\/sign-up$/);
 });
 
-test("pre-Games flow: district, creator, Reaping, Training Center, and resume", async ({ page }) => {
+test("full flow: district, creator, backstory, Reaping, training, interview, arena, and resume", async ({ page }) => {
   test.setTimeout(120_000);
   const email = `tribute-${Date.now()}@example.test`;
 
@@ -70,12 +72,26 @@ test("pre-Games flow: district, creator, Reaping, Training Center, and resume", 
   await page.getByRole("tab", { name: "Hair" }).click();
   await page.getByRole("button", { name: "Next Hair style" }).click();
   await page.getByLabel("Tribute name").fill("Katniss");
-  await page.getByRole("button", { name: "Go to the Reaping" }).click();
+  await page.getByRole("button", { name: "Write your backstory" }).click();
   await expect(page.getByText(/too close to Katniss/)).toBeVisible();
   await page.getByLabel("Tribute name").fill("Wren Ashby");
-  await page.getByRole("button", { name: "Go to the Reaping" }).click();
+  await page.getByRole("button", { name: "Write your backstory" }).click();
 
-  // 3. Reaping cutscene calls the tribute's name.
+  // 3. Backstory, right after the creator: mock AI picks capped traits, canon claims are rejected.
+  await expect(phase(page)).toHaveAttribute("data-phase", "backstory");
+  await expect(page.getByRole("button", { name: "Continue to the Reaping" })).toBeDisabled();
+  await page.getByLabel("Backstory").fill("My sister is Katniss.");
+  await page.getByRole("button", { name: "Save backstory" }).click();
+  await expect(page.getByText(/Keep them original/)).toBeVisible();
+  await page.getByLabel("Backstory").fill(BACKSTORY);
+  await page.getByRole("button", { name: "Save backstory" }).click();
+  await expect(page.getByTestId("traits")).toContainText("Trapper");
+  await expect(page.getByTestId("traits")).toContainText("Swimmer");
+  await page.reload();
+  await expect(page.getByLabel("Backstory")).toHaveValue(BACKSTORY);
+  await page.getByRole("button", { name: "Continue to the Reaping" }).click();
+
+  // 4. Reaping cutscene calls the tribute's name.
   await expect(phase(page)).toHaveAttribute("data-phase", "reaping");
   const reaping = page.locator("[data-scene=reaping]");
   await expect(reaping.locator("canvas")).toBeVisible();
@@ -83,7 +99,7 @@ test("pre-Games flow: district, creator, Reaping, Training Center, and resume", 
   await page.getByRole("button", { name: "Skip scene" }).click();
   await page.getByRole("button", { name: "Board the train to the Capitol" }).click();
 
-  // 4. Training Center.
+  // 5. Training Center.
   await expect(phase(page)).toHaveAttribute("data-phase", "training");
   await expect(page.locator("[data-scene=training] canvas")).toBeVisible();
   await expect(page.getByTestId("welcome")).toHaveText(`Wren Ashby · District ${district}`);
@@ -99,22 +115,12 @@ test("pre-Games flow: district, creator, Reaping, Training Center, and resume", 
   await page.reload();
   await expect(page.getByTestId("hours-left")).toHaveText(afterArchery!);
 
-  // Standalone backstory step with mock AI traits.
-  await page.getByRole("link", { name: "Backstory" }).first().click();
-  await page.getByLabel("Backstory").fill("I set snares for rabbits by the orchard and swim in the river after the harvest.");
-  await page.getByRole("button", { name: "Save backstory" }).click();
-  await expect(page.getByTestId("traits")).toContainText("Trapper");
-  await expect(page.getByTestId("traits")).toContainText("Swimmer");
-  await page.getByLabel("Backstory").fill("My sister is Katniss.");
-  await page.getByRole("button", { name: "Save backstory" }).click();
-  await expect(page.getByText(/Keep them original/)).toBeVisible();
-  await page.getByRole("link", { name: "Back" }).click();
-
-  // Finish training and face Caesar.
+  // 6. Finish training and face Caesar, whose questions come from the backstory.
   await page.getByRole("button", { name: /Finish training/ }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "interview");
-  for (const answer of ["The orchards! I climb higher than anyone in District 11.", "My little brother. I promised him I'd come home.", "Haha, I'd sleep for a week!"]) {
-    await expect(page.getByTestId("question")).toBeVisible();
+  const expectedDetails = ["little brother", "fishing hook", "the river"];
+  for (const [i, answer] of ["I'd tell him to keep the fire going.", "Grandpa made it for me before he passed.", "Haha, cold water and good fishing!"].entries()) {
+    await expect(page.getByTestId("question")).toContainText(expectedDetails[i]);
     await page.getByLabel("Your answer").fill(answer);
     await page.getByRole("button", { name: "Answer" }).click();
     await expect(page.getByTestId("transcript")).toContainText(answer);
@@ -124,7 +130,7 @@ test("pre-Games flow: district, creator, Reaping, Training Center, and resume", 
   await page.getByRole("button", { name: "Enter the arena" }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "games");
 
-  // 5. The 74th arena: launch countdown, then stepping off the plate early sets off the mines.
+  // 7. The 74th arena: launch countdown, then stepping off the plate early sets off the mines.
   const arena = page.getByTestId("arena");
   await expect(arena.locator("canvas")).toBeVisible();
   await expect(page.getByTestId("countdown")).toBeVisible({ timeout: 15_000 });

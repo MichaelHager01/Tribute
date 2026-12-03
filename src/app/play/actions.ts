@@ -41,6 +41,10 @@ export async function continuePhase(from: string): Promise<ActionResult> {
     const tribute = await getActiveTribute(user.id);
     if (!tribute || !(await interviewComplete(tribute))) return { ok: false, error: "Finish the interview first." };
   }
+  if (from === "backstory") {
+    const tribute = await getActiveTribute(user.id);
+    if (!tribute?.backstory.trim()) return { ok: false, error: "Save a backstory first." };
+  }
   const to = nextPhase(from);
   if (!to || !(await advanceTributePhase(user.id, from, to))) return { ok: false, error: "Your tribute has already moved on." };
   return { ok: true };

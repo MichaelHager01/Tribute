@@ -1,4 +1,5 @@
 import { CANON_NAMES } from "@/content/canon-names";
+import { backstoryQuestions } from "./backstory-details";
 import { BACKGROUND_TRAITS, MAX_TRAITS } from "@/content/traits";
 import { Rng, seedFromString } from "@/game/sim/rng";
 import type { InterviewAngle } from "./schemas";
@@ -74,6 +75,9 @@ export class MockAIProvider implements AIProvider {
     const asked = new Set(previous.map((p) => p.question));
     const rng = rngFor(tribute.name, tribute.district, previous.length);
     const vars = { name: tribute.name, district: tribute.district, score: tribute.trainingScore ?? "?" };
+    // Caesar works from the tribute's backstory first, then falls back to his stock questions.
+    const personal = backstoryQuestions(tribute.name, tribute.district, tribute.backstory).filter((q) => !asked.has(q));
+    if (personal.length > 0) return { question: personal[0] };
     const usable = CAESAR_QUESTIONS.filter((q) => tribute.trainingScore !== undefined || !q.includes("{score}")).map(
       (q) => fill(q, vars),
     );

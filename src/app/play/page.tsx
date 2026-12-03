@@ -4,6 +4,7 @@ import { aiFor } from "@/ai/usage";
 import { SignOutButton } from "@/components/auth/SignOutButton";
 import { DistrictDeclaration } from "@/components/play/DistrictDeclaration";
 import { ArenaGame } from "@/components/play/ArenaGame";
+import { BackstoryEditor } from "@/components/play/BackstoryEditor";
 import { InterviewStage } from "@/components/play/InterviewStage";
 import { ReapingCutscene } from "@/components/play/ReapingCutscene";
 import { TrainingCenter } from "@/components/play/TrainingCenter";
@@ -51,6 +52,9 @@ async function CurrentPhase() {
       break;
     case "creation":
       screen = <TributeCreator district={district.number} industry={district.industry} skills={tribute.skills} />;
+      break;
+    case "backstory":
+      screen = <BackstoryEditor step initial={tribute.backstory} initialTraits={tribute.traits} tributeName={tribute.name} />;
       break;
     case "reaping":
       screen = appearance.success && (
@@ -132,7 +136,7 @@ async function CurrentPhase() {
       <header className="flex items-center justify-between gap-4 border-b border-stone-800 px-4 py-3">
         <p className="font-pixel text-[10px] tracking-[0.3em] text-amber-400 uppercase">Tribute</p>
         <div className="flex items-center gap-3 text-sm text-muted-foreground">
-          {(BACKSTORY_PHASES as readonly string[]).includes(tribute.currentPhase) && (
+          {(BACKSTORY_PHASES as readonly string[]).includes(tribute.currentPhase) && tribute.currentPhase !== "backstory" && (
             <Link href="/play/backstory" className="underline-offset-4 hover:underline">
               Backstory
             </Link>

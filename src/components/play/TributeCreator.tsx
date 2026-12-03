@@ -197,7 +197,7 @@ export function TributeCreator({
             </p>
           )}
           <Button type="submit" size="lg" className="w-full" disabled={pending}>
-            {pending ? "Saving…" : "Go to the Reaping"}
+            {pending ? "Saving…" : "Write your backstory"}
           </Button>
         </div>
       </form>

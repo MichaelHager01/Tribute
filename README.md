@@ -8,12 +8,11 @@ After logging in, a new player goes through the same steps a tribute does in the
 
 1. **District declaration:** the Capitol assigns the tribute to District 10, 11, or 12 at random.
 2. **Tribute creation:** a body-style creator with a large live preview in 16-bit pixel art. The player picks body type, build, height, face, eyes, hair, skin, and reaping clothes, and gives the tribute an original name, age, and gender. This screen also shows the tribute's district and the starting skills they rolled.
-3. **The Reaping:** a short cutscene in the district square. The escort draws the name from the reaping ball, and the customized tribute walks up the aisle to the stage between two Peacekeepers.
-4. **The Training Center:** the underground gym, with stations and trainers around the floor, the other 23 tributes training in matching uniforms, and the Gamemakers watching from their balcony above a banquet table. The player has 12 training hours to spend at the stations. Learning a new skill costs 2 hours, and each level after that costs one more hour.
-5. **The interview:** Caesar Flickerman asks three questions, the player types their answers, and the crowd reacts. The answers are scored, and those scores set the tribute's starting popularity.
-6. **The Games:** the 74th arena, played top-down in real time. Tributes launch from metal plates around the Cornucopia, then fight, hide, hunt for food, and find water until one is left. A cannon sounds for every tribute who falls. The Games end with a victory screen or a death screen.
-
-There is also a **backstory** page where the player writes their tribute's story in their own words. The game reads it and picks up to two background traits from a fixed list, like Hunter or Swimmer, and each one gives a small bonus.
+3. **Backstory:** the player writes their tribute's story in their own words: family, life in the district, what they're good at, their district token. The game reads it and picks up to two background traits from a fixed list, like Hunter or Swimmer, and each one gives a small bonus. Caesar Flickerman uses the backstory for his interview questions later.
+4. **The Reaping:** a short cutscene in the district square. The escort draws the name from the reaping ball, and the customized tribute walks up the aisle to the stage between two Peacekeepers.
+5. **The Training Center:** the underground gym, with stations and trainers around the floor, the other 23 tributes training in matching uniforms, and the Gamemakers watching from their balcony above a banquet table. The player has 12 training hours to spend at the stations. Learning a new skill costs 2 hours, and each level after that costs one more hour.
+6. **The interview:** Caesar Flickerman asks three questions drawn from the tribute's backstory (asking about their family, their token, or home), the player types their answers, and the crowd reacts. The answers are scored, and those scores set the tribute's starting popularity.
+7. **The Games:** the 74th arena, played top-down in real time. Tributes launch from metal plates around the Cornucopia, then fight, hide, hunt for food, and find water until one is left. A cannon sounds for every tribute who falls. The Games end with a victory screen or a death screen.
 
 # The Arena
 
@@ -73,7 +72,7 @@ pnpm test        # Vitest unit tests
 pnpm test:e2e    # Playwright browser tests (needs pnpm db:setup first, and pnpm exec playwright install chromium the first time)
 ```
 
-The unit tests cover the seeded simulation, starting-skill rolls and their caps, the phase order, the name check, the computer-controlled roster, training hours, interview scoring, background traits, and the arena: map layout, pathfinding, combat, hunger and thirst, and full Games between computer tributes ending inside 30 minutes. The browser test signs up with an invite code and plays through the whole flow: district declaration, tribute creation, the Reaping, training, the backstory, the interview, and the arena launch (stepping off the plate early to check the death screen), including signing out and back in to check that progress is saved.
+The unit tests cover the seeded simulation, starting-skill rolls and their caps, the phase order, the name check, the computer-controlled roster, training hours, interview scoring, background traits, and the arena: map layout, pathfinding, combat, hunger and thirst, and full Games between computer tributes ending inside 30 minutes. The browser test signs up with an invite code and plays through the whole flow: district declaration, tribute creation, the backstory, the Reaping, training, the interview (checking that Caesar asks about the backstory), and the arena launch (stepping off the plate early to check the death screen), including signing out and back in to check that progress is saved.
 
 # Project Layout
 
