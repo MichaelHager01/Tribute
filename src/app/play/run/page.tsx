@@ -214,7 +214,8 @@ async function CurrentPhase() {
           <SignOutButton />
         </div>
       </header>
-      <div className="flex flex-1 flex-col" data-testid="phase" data-phase={tribute.currentPhase}>
+      {/* Keyed by Games so a later run (a victor going back in) never reuses an earlier run's screen state. */}
+      <div key={`${tribute.id}:${tribute.currentGamesId}`} className="flex flex-1 flex-col" data-testid="phase" data-phase={tribute.currentPhase}>
         {screen || <p className="p-8 text-sm text-destructive">This tribute&apos;s saved data is incomplete.</p>}
       </div>
     </>

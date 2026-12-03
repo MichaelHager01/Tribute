@@ -124,6 +124,8 @@ export const tributes = pgTable(
     gamesPlayed: integer("games_played").notNull().default(0),
     wins: integer("wins").notNull().default(0),
     totalKills: integer("total_kills").notNull().default(0),
+    /** Mentorships this victor can still give; each win resets it to 2 (no stacking past 2). */
+    mentorshipsLeft: integer("mentorships_left").notNull().default(0),
     ...timestamps,
   },
   (t) => [

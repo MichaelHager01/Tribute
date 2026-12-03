@@ -5,7 +5,7 @@ import { drawArena } from "@/content/arenas";
 import type { Appearance } from "@/content/appearance";
 import { db } from "@/db";
 import { games, mentorships, profiles, tributes } from "@/db/schema";
-import { mentorAwards, levelFor } from "@/game/rules/progression";
+import { canMentor, levelFor, mentorAwards, MENTORSHIPS_PER_WIN } from "@/game/rules/progression";
 import { generateRoster, type RosterTribute } from "@/game/rules/roster";
 import { Rng } from "@/game/sim/rng";
 import { activeRunWhere } from "./tributes";
@@ -60,6 +60,9 @@ export async function startMentorship(userId: string, victorId: string): Promise
       .where(and(eq(tributes.id, victorId), eq(tributes.userId, userId), eq(tributes.status, "victor"), eq(tributes.currentPhase, "complete")))
       .for("update");
     if (!victor) return { ok: false as const, error: "That victor can't mentor right now." };
+    if (!canMentor(victor.mentorshipsLeft)) {
+      return { ok: false as const, error: `${victor.name} has no mentorships left. Win the Games again to earn ${MENTORSHIPS_PER_WIN} more.` };
+    }
     const [run] = await tx.select({ id: tributes.id }).from(tributes).where(activeRunWhere(userId)).limit(1);
     if (run) return { ok: false as const, error: "Finish your current tribute's run first." };
     const [pending] = await tx
@@ -76,6 +79,7 @@ export async function startMentorship(userId: string, victorId: string): Promise
       .values({ gamesNumber: arena.gamesNumber, arenaId: arena.id, seed, status: "in_progress", startedAt: new Date() })
       .returning({ id: games.id });
     const mentee = pickMentee(mentorRoster(seed), victor.district, seed);
+    await tx.update(tributes).set({ mentorshipsLeft: victor.mentorshipsLeft - 1 }).where(eq(tributes.id, victor.id));
     await tx.insert(mentorships).values({
       mentorTributeId: victor.id,
       gamesId: game.id,

@@ -62,3 +62,23 @@ export type Gift = (typeof GIFTS)[number];
 export function levelFor(experience: number): number {
   return 1 + Math.floor(experience / 200);
 }
+
+/** Each win gives that victor this many mentorships; unused ones don't stack past it. */
+export const MENTORSHIPS_PER_WIN = 2;
+
+export function mentorshipsAfterWin(current: number): number {
+  return Math.min(MENTORSHIPS_PER_WIN, Math.max(0, current) + MENTORSHIPS_PER_WIN);
+}
+
+export function canMentor(mentorshipsLeft: number): boolean {
+  return mentorshipsLeft > 0;
+}
+
+export type Trophy = "bronze" | "silver" | "gold";
+
+/** The trophy on a victor's lawn grows with their fame. */
+export function trophyFor(fame: number): Trophy {
+  if (fame >= 150) return "gold";
+  if (fame >= 60) return "silver";
+  return "bronze";
+}

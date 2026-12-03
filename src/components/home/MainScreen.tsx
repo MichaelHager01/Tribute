@@ -12,7 +12,7 @@ import { appearanceSchema, type Appearance } from "@/content/appearance";
 import { ordinal } from "@/content/arenas";
 import { DISTRICTS } from "@/content/districts";
 import type { HomeData, RosterEntry } from "@/db/queries/tributes";
-import { DISTRICT_COSTS } from "@/game/rules/progression";
+import { DISTRICT_COSTS, MENTORSHIPS_PER_WIN, trophyFor } from "@/game/rules/progression";
 
 const PHASE_LABELS: Record<string, string> = {
   district: "District declaration",
@@ -49,6 +49,12 @@ function look(entry: RosterEntry): Appearance | null {
 }
 
 export function MainScreen({ home }: { home: HomeData }) {
+  const router = useRouter();
+  // Next keeps visited routes mounted but hidden and re-shows them on navigation; effects re-run
+  // when the main screen becomes visible again, so refetch then to show results from elsewhere.
+  useEffect(() => {
+    router.refresh();
+  }, [router]);
   const award = home.pendingAward;
   if (award?.kind === "victory") {
     const victor = home.victors.find((v) => v.id === award.tributeId);
@@ -278,11 +284,13 @@ function Hub({ home }: { home: HomeData }) {
         <VictorOption
           title="Mentor a tribute"
           testId="option-mentor"
-          help="A victor guides their district's next tribute from outside the arena: advice and sponsor gifts. A slight gain in experience and fame, more if the mentee does well. Never risks the victor."
+          help="A victor guides their district's next tribute from outside the arena: advice and sponsor gifts. A slight gain in experience and fame, more if the mentee does well. Never risks the victor. Each win gives a victor 2 mentorships."
           locked={!hasVictors}
           victors={home.victors}
           disabled={busy || action.pending}
           actionLabel="Mentor"
+          note={(v) => `Mentorships left: ${v.mentorshipsLeft}/${MENTORSHIPS_PER_WIN}`}
+          blockedReason={(v) => (v.mentorshipsLeft > 0 ? null : `No mentorships left. ${v.name} must win the Games again to earn ${MENTORSHIPS_PER_WIN} more.`)}
           onPick={(id) => action.run(() => mentorWith(id), "/play/mentor")}
         />
       </div>
@@ -301,6 +309,8 @@ function VictorOption({
   actionLabel,
   onPick,
   testId,
+  note,
+  blockedReason,
 }: {
   title: string;
   help: string;
@@ -310,6 +320,9 @@ function VictorOption({
   actionLabel: string;
   onPick: (id: string) => void;
   testId: string;
+  /** Extra line under a victor, and a reason they can't be picked (grays out the button). */
+  note?: (v: RosterEntry) => string | null;
+  blockedReason?: (v: RosterEntry) => string | null;
 }) {
   return (
     <div
@@ -327,23 +340,57 @@ function VictorOption({
         <p className="rounded-sm bg-black/30 p-2 text-xs text-stone-400">Locked. Win a Games to get your first victor and unlock this.</p>
       ) : (
         <ul className="space-y-1">
-          {victors.map((v) => (
-            <li key={v.id} className="flex items-center justify-between gap-2 text-sm">
-              <span>
-                {v.name} <span className="text-xs text-muted-foreground">D{v.district}</span>
-              </span>
-              <Button size="xs" variant="outline" disabled={disabled} onClick={() => onPick(v.id)} aria-label={`${actionLabel}: ${v.name}`}>
-                {actionLabel}
-              </Button>
-            </li>
-          ))}
+          {victors.map((v) => {
+            const blocked = blockedReason?.(v) ?? null;
+            const extra = note?.(v) ?? null;
+            return (
+              <li key={v.id} className={`text-sm ${blocked ? "opacity-60" : ""}`} data-victor={v.name}>
+                <div className="flex items-center justify-between gap-2">
+                  <span>
+                    {v.name} <span className="text-xs text-muted-foreground">D{v.district}</span>
+                  </span>
+                  <Button size="xs" variant="outline" disabled={disabled || !!blocked} onClick={() => onPick(v.id)} aria-label={`${actionLabel}: ${v.name}`}>
+                    {actionLabel}
+                  </Button>
+                </div>
+                {extra && <p className="text-xs text-muted-foreground">{extra}</p>}
+                {blocked && <p className="text-xs text-stone-400">{blocked}</p>}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
   );
 }
 
+function VictorHome({ victor, neighbours }: { victor: RosterEntry; neighbours: string[] }) {
+  const appearance = look(victor);
+  if (!appearance) return null;
+  return (
+    <div className="space-y-2" data-testid="victor-home" data-victor={victor.name}>
+      <PhaserGame
+        key={victor.id}
+        scene="village"
+        data={{
+          mode: "home",
+          victor: { name: victor.name, district: victor.district, appearance },
+          gamesNumber: 0,
+          neighbours,
+          fame: victor.fame,
+          wins: victor.wins,
+        }}
+      />
+      <p className="text-xs text-muted-foreground">
+        {victor.name}&apos;s house in the District {victor.district} Victor&apos;s Village · {trophyFor(victor.fame)} trophy for {victor.fame} fame
+      </p>
+    </div>
+  );
+}
+
 function Roster({ victors, fallen }: { victors: RosterEntry[]; fallen: RosterEntry[] }) {
+  const [selectedId, setSelectedId] = useState<string | null>(victors[0]?.id ?? null);
+  const selected = victors.find((v) => v.id === selectedId) ?? victors[0];
   return (
     <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
       <div className="rounded-lg border border-stone-800 bg-stone-950/60 p-4" data-testid="victor-roster">
@@ -351,24 +398,42 @@ function Roster({ victors, fallen }: { victors: RosterEntry[]; fallen: RosterEnt
         {victors.length === 0 ? (
           <p className="mt-2 text-sm text-muted-foreground">No victors yet. Every tribute who wins moves into their district&apos;s Victor&apos;s Village and joins this roster.</p>
         ) : (
-          <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-            {victors.map((v) => {
-              const appearance = look(v);
-              return (
-                <li key={v.id} className="flex items-center gap-3 rounded-sm bg-white/5 p-2" data-testid="victor-card">
-                  {appearance && <PixelPortrait appearance={appearance} scale={1} label={v.name} />}
-                  <div className="text-sm">
-                    <p className="font-semibold">
-                      {v.name} <span className="text-xs font-normal text-muted-foreground">District {v.district}</span>
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Fame <span className="text-amber-300">{v.fame}</span> · Games {v.gamesPlayed} · Wins {v.wins} · Kills {v.kills}
-                    </p>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+          <div className="mt-3 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+            <ul className="space-y-2" role="listbox" aria-label="Your victors">
+              {victors.map((v) => {
+                const appearance = look(v);
+                const on = selected?.id === v.id;
+                return (
+                  <li key={v.id}>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={on}
+                      onClick={() => setSelectedId(v.id)}
+                      className={`flex w-full items-center gap-3 rounded-sm p-2 text-left ${on ? "bg-amber-400/10 ring-1 ring-amber-400/60" : "bg-white/5 hover:bg-white/10"}`}
+                      data-testid="victor-card"
+                    >
+                      {appearance && <PixelPortrait appearance={appearance} scale={1} label={v.name} />}
+                      <span className="text-sm">
+                        <span className="block font-semibold">
+                          {v.name} <span className="text-xs font-normal text-muted-foreground">District {v.district}</span>
+                        </span>
+                        <span className="block text-xs text-muted-foreground">
+                          Fame <span className="text-amber-300">{v.fame}</span> · Games {v.gamesPlayed} · Wins {v.wins} · Kills {v.kills}
+                        </span>
+                        <span className="block text-xs text-muted-foreground">
+                          Mentorships left: {v.mentorshipsLeft}/{MENTORSHIPS_PER_WIN}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {selected && (
+              <VictorHome victor={selected} neighbours={victors.filter((v) => v.id !== selected.id && v.district === selected.district).map((v) => v.name)} />
+            )}
+          </div>
         )}
       </div>
       <div className="rounded-lg border border-stone-800 bg-stone-950/60 p-4">

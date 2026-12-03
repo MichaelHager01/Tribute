@@ -32,6 +32,7 @@ async function Mentor() {
         </span>
       </header>
       <MentorGames
+        key={m.id}
         victorName={m.victor.name}
         mentee={{ id: m.mentee.id, name: m.mentee.name, district: m.mentee.district }}
         data={{

@@ -2,7 +2,18 @@ import { describe, expect, it } from "vitest";
 import { DISTRICTS } from "@/content/districts";
 import { generateRoster } from "@/game/rules/roster";
 import { rollNewTribute } from "@/game/rules/new-tribute";
-import { DISTRICT_COSTS, districtCost, isFreeRollDistrict, levelFor, mentorAwards, victoryAwards } from "@/game/rules/progression";
+import {
+  canMentor,
+  DISTRICT_COSTS,
+  districtCost,
+  isFreeRollDistrict,
+  levelFor,
+  mentorAwards,
+  MENTORSHIPS_PER_WIN,
+  mentorshipsAfterWin,
+  trophyFor,
+  victoryAwards,
+} from "@/game/rules/progression";
 import { aliveCount, COUNTDOWN_TICKS, createArena, generate74thArena, sendGift, stepArena, type Entrant } from "@/game/sim/arena";
 
 describe("district costs", () => {
@@ -98,5 +109,30 @@ describe("mentor Games in the sim", () => {
     mentee.thirst = 70;
     for (let i = 0; i < 20; i++) stepArena(map, s);
     if (mentee.alive) expect(["water", "hunt", "flee"]).toContain(mentee.ai.goalKind);
+  });
+});
+
+describe("mentoring limit", () => {
+  it("gives each win 2 mentorships that never stack past 2", () => {
+    expect(MENTORSHIPS_PER_WIN).toBe(2);
+    expect(mentorshipsAfterWin(0)).toBe(2);
+    expect(mentorshipsAfterWin(1)).toBe(2);
+    expect(mentorshipsAfterWin(2)).toBe(2);
+    expect(mentorshipsAfterWin(-3)).toBe(2);
+  });
+
+  it("only allows mentoring with mentorships left", () => {
+    expect(canMentor(2)).toBe(true);
+    expect(canMentor(1)).toBe(true);
+    expect(canMentor(0)).toBe(false);
+  });
+});
+
+describe("victor home trophy", () => {
+  it("grows with fame", () => {
+    expect(trophyFor(0)).toBe("bronze");
+    expect(trophyFor(59)).toBe("bronze");
+    expect(trophyFor(60)).toBe("silver");
+    expect(trophyFor(150)).toBe("gold");
   });
 });

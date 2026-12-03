@@ -168,6 +168,7 @@ export type RosterEntry = {
   gamesPlayed: number;
   wins: number;
   kills: number;
+  mentorshipsLeft: number;
   status: "victor" | "fallen";
 };
 
@@ -197,6 +198,7 @@ export async function getHome(userId: string, displayName: string): Promise<Home
     gamesPlayed: t.gamesPlayed,
     wins: t.wins,
     kills: t.totalKills,
+    mentorshipsLeft: t.mentorshipsLeft,
     status: t.status as "victor" | "fallen",
   });
   const [mentoring] = await db

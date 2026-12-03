@@ -5,6 +5,7 @@ import { DISTRICT_SQUARE } from "@/content/escorts";
 import { animateCharacter, ensureCharacterTexture, facing, standFrame } from "@/game/render/phaser-textures";
 import { shade } from "@/game/render/pixel-buffer";
 import { reapingOutfit } from "@/game/render/tribute-sprite";
+import { trophyFor } from "@/game/rules/progression";
 import { randomAppearance } from "@/game/rules/roster";
 import { Rng } from "@/game/sim/rng";
 import { DialogueBox, pixelText, tweenTo, wait } from "./shared";
@@ -15,6 +16,10 @@ export type VillageSceneData = {
   gamesNumber: number;
   /** Other living victors of this account from the same district, who already have houses. */
   neighbours: string[];
+  /** "arrival" is the post-win cutscene; "home" is the looping roster view of a victor at home. */
+  mode?: "arrival" | "home";
+  fame?: number;
+  wins?: number;
 };
 
 const hex = (c: string) => Number.parseInt(c.slice(1), 16);
@@ -40,6 +45,10 @@ export class VillageScene extends Phaser.Scene {
   create(data: VillageSceneData) {
     this.d = data;
     this.drawVillage();
+    if (data.mode === "home") {
+      this.showHome();
+      return;
+    }
     const rng = new Rng(data.victor.district * 97 + data.gamesNumber);
 
     // Townsfolk line the fences to see the new victor come home.
@@ -102,10 +111,74 @@ export class VillageScene extends Phaser.Scene {
       label(h.x, h.y + 46, name.toUpperCase(), "#f8f4e8");
     });
     this.add
-      .text(width / 2, 6, `VICTOR'S VILLAGE · DISTRICT ${d}`, pixelText(this.d.fontFamily, 8, "#f8f4e8"))
+      .text(
+        width / 2,
+        6,
+        this.d.mode === "home" ? `HOME OF ${this.d.victor.name.toUpperCase()} · DISTRICT ${d}` : `VICTOR'S VILLAGE · DISTRICT ${d}`,
+        pixelText(this.d.fontFamily, 8, "#f8f4e8"),
+      )
       .setOrigin(0.5, 0)
       .setBackgroundColor("#1d1621cc")
       .setPadding(4, 3, 4, 3)
+      .setDepth(600);
+  }
+
+  /** The victor at home: strolls between the front door and the fountain, beside their trophy. */
+  private showHome() {
+    const { victor, fame = 0, wins = 1 } = this.d;
+    const house = HOUSES[0];
+    this.drawTrophy(house.x - 44, house.y + 44, trophyFor(fame));
+    this.add
+      .text(house.x, house.y + 58, "★".repeat(Math.min(wins, 5)), pixelText(this.d.fontFamily, 8, "#f2c94c"))
+      .setOrigin(0.5, 0)
+      .setStroke("#1d1621", 3)
+      .setDepth(600);
+    const rng = new Rng(victor.district * 31 + fame);
+    for (let i = 0; i < 3; i++) {
+      const look = randomAppearance(rng);
+      const key = ensureCharacterTexture(this, `stroller-${i}`, look, reapingOutfit(look));
+      const s = this.add.sprite(120 + i * 110, 300 + (i % 2) * 30, key, standFrame("right")).setOrigin(0.5, 1).setDepth(300);
+      animateCharacter(s, key, "right", true);
+      this.tweens.add({
+        targets: s,
+        x: s.x + 60,
+        duration: 4000 + i * 700,
+        yoyo: true,
+        repeat: -1,
+        onYoyo: () => animateCharacter(s, key, "left", true),
+        onRepeat: () => animateCharacter(s, key, "right", true),
+      });
+    }
+    const key = ensureCharacterTexture(this, "victor", victor.appearance, { ...reapingOutfit(victor.appearance), trim: "#d4a017" });
+    const door = { x: house.x + 21, y: house.y + 46 };
+    const sprite = this.add.sprite(door.x, door.y, key, standFrame("down")).setOrigin(0.5, 1).setDepth(door.y);
+    const loop = async () => {
+      while (this.scene.isActive()) {
+        await this.walk(sprite, key, [[door.x - 30, door.y + 16], [ROAD_X + 40, 176]], 28);
+        animateCharacter(sprite, key, "left", false);
+        await wait(this, 1500);
+        await this.walk(sprite, key, [[door.x - 30, door.y + 16], [door.x, door.y]], 28);
+        animateCharacter(sprite, key, "down", false);
+        await wait(this, 2200);
+      }
+    };
+    void loop();
+    this.game.events.emit("village-ready");
+  }
+
+  private drawTrophy(x: number, y: number, tier: "bronze" | "silver" | "gold") {
+    const color = { bronze: 0xb5803f, silver: 0xcfd4da, gold: 0xf2c94c }[tier];
+    const g = this.add.graphics().setDepth(y + 20);
+    g.fillStyle(0x6b6b70).fillRect(x - 7, y + 10, 14, 6);
+    g.fillStyle(color).fillRect(x - 2, y + 4, 4, 6);
+    g.fillStyle(color).fillRoundedRect(x - 7, y - 8, 14, 12, 3);
+    g.lineStyle(2, color).strokeCircle(x - 8, y - 3, 3).strokeCircle(x + 8, y - 3, 3);
+    g.fillStyle(0xffffff, 0.6).fillRect(x - 4, y - 6, 2, 6);
+    this.add
+      .text(x, y + 18, tier.toUpperCase(), pixelText(this.d.fontFamily, 6, "#f8f4e8"))
+      .setOrigin(0.5, 0)
+      .setBackgroundColor("#1d1621cc")
+      .setPadding(2, 1, 2, 1)
       .setDepth(600);
   }
 

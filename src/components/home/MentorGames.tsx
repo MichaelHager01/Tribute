@@ -92,7 +92,15 @@ export function MentorGames({
                   </p>
                 )}
                 {error && <p className="text-sm text-destructive">{error}</p>}
-                <Button size="lg" disabled={!awards && !error} onClick={() => router.push("/play")}>
+                <Button
+                  size="lg"
+                  disabled={!awards && !error}
+                  onClick={() => {
+                    // The main screen may be cached from an earlier visit; refetch it so the new award shows.
+                    router.push("/play");
+                    router.refresh();
+                  }}
+                >
                   Back to the main screen
                 </Button>
               </div>

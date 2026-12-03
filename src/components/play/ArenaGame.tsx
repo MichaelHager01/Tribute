@@ -242,7 +242,10 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
                 </p>
               )}
               {saveError && <p className="text-sm text-destructive">{saveError}</p>}
-              <Button size="lg" disabled={!rewards && !saveError} onClick={() => router.push("/play")}>
+              <Button size="lg" disabled={!rewards && !saveError} onClick={() => {
+                  router.push("/play");
+                  router.refresh();
+                }}>
                 {result.won ? "Go home to the Victor's Village" : "Back to the main screen"}
               </Button>
             </div>

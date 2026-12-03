@@ -31,8 +31,25 @@ async function winAndComeHome(page: Page, name: string, opts: { watchVillage?: b
   return { experience, fame };
 }
 
-test("victory: Village cutscene, awards, roster, mentoring, and buying a better district", async ({ page }) => {
-  test.setTimeout(240_000);
+async function mentorOnce(page: Page, victor: string, opts: { advice?: string; gift?: string } = {}) {
+  await page.getByRole("button", { name: `Mentor: ${victor}` }).click();
+  await expect(page).toHaveURL(/\/play\/mentor$/);
+  if (opts.advice) await page.getByRole("button", { name: opts.advice }).click();
+  if (opts.gift) {
+    await page.getByRole("button", { name: opts.gift }).click();
+    await expect(page.getByText("Sponsor gifts · 2 left")).toBeVisible();
+  }
+  const mentorResult = page.getByTestId("mentor-result");
+  await expect(mentorResult).toBeVisible({ timeout: 90_000 });
+  await expect(mentorResult).toContainText(new RegExp(`\\+\\d+ experience · \\+\\d+ fame for ${victor}`));
+  await mentorResult.getByRole("button", { name: "Back to the main screen" }).click();
+  await expect(page.getByTestId("mentor-award")).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByTestId("mentor-award")).toHaveCount(0);
+}
+
+test("victory: Village cutscene, awards, victor home, mentoring limit, and buying a better district", async ({ page }) => {
+  test.setTimeout(300_000);
   const { experience, fame } = await winAndComeHome(page, "Hollis Dray", { watchVillage: true });
 
   await expect(page.getByTestId("experience")).toHaveText(String(experience));
@@ -42,28 +59,31 @@ test("victory: Village cutscene, awards, roster, mentoring, and buying a better 
   await expect(page.getByTestId("option-victor")).toHaveAttribute("data-locked", "false");
   await expect(page.getByTestId("option-mentor")).toHaveAttribute("data-locked", "false");
 
-  // Mentor a computer tribute from the victor's district (fast Games spare the mentee).
-  await page.getByRole("button", { name: "Mentor: Hollis Dray" }).click();
-  await expect(page).toHaveURL(/\/play\/mentor$/);
-  await page.getByRole("button", { name: "Hunt" }).click();
-  await page.getByRole("button", { name: "Send medicine" }).click();
-  await expect(page.getByText("Sponsor gifts · 2 left")).toBeVisible();
-  const mentorResult = page.getByTestId("mentor-result");
-  await expect(mentorResult).toBeVisible({ timeout: 90_000 });
-  await expect(mentorResult).toContainText(/\+\d+ experience · \+\d+ fame for Hollis Dray/);
-  await mentorResult.getByRole("button", { name: "Back to the main screen" }).click();
-  await expect(page.getByTestId("mentor-award")).toBeVisible();
+  // The victor's home in their district's Victor's Village, animated.
+  const home = page.getByTestId("victor-home");
+  await expect(home).toHaveAttribute("data-victor", "Hollis Dray");
+  await expect(home.locator("canvas")).toBeVisible();
+  await expect(home).toContainText("bronze trophy");
+
+  // Mentoring: 2 per win, enforced on the server. Fast Games spare the mentee.
+  const mentorOption = page.getByTestId("option-mentor");
+  await expect(mentorOption).toContainText("Mentorships left: 2/2");
+  await mentorOnce(page, "Hollis Dray", { advice: "Hunt", gift: "Send medicine" });
   const afterMentor = Number(await page.getByTestId("experience").textContent());
   expect(afterMentor).toBeGreaterThanOrEqual(experience + 30);
-  await page.getByRole("button", { name: "Dismiss" }).click();
-  await expect(page.getByTestId("mentor-award")).toHaveCount(0);
+  await expect(mentorOption).toContainText("Mentorships left: 1/2");
+  await mentorOnce(page, "Hollis Dray");
+  await expect(mentorOption).toContainText("Mentorships left: 0/2");
+  await expect(page.getByRole("button", { name: "Mentor: Hollis Dray" })).toBeDisabled();
+  await expect(mentorOption).toContainText("must win the Games again");
+  const afterSecond = Number(await page.getByTestId("experience").textContent());
 
   // Spend experience on a better district for a new tribute.
   await page.getByRole("button", { name: "District 9 for 150 experience" }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "district");
   await expect(page.getByTestId("district-number")).toHaveText("9", { timeout: 10_000 });
   await page.getByRole("link", { name: /Main screen/ }).click();
-  await expect(page.getByTestId("experience")).toHaveText(String(afterMentor - 150));
+  await expect(page.getByTestId("experience")).toHaveText(String(afterSecond - 150));
   await expect(page.getByTestId("active-run")).toContainText("District 9");
 });
 
