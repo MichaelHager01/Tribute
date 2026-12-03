@@ -370,7 +370,8 @@ function VictorHome({ victor, neighbours }: { victor: RosterEntry; neighbours: s
   return (
     <div className="space-y-2" data-testid="victor-home" data-victor={victor.name}>
       <PhaserGame
-        key={victor.id}
+        // The scene reads its data once, so rebuild it when the victor, fame, or wins change.
+        key={`${victor.id}:${victor.fame}:${victor.wins}`}
         scene="village"
         data={{
           mode: "home",
