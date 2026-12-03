@@ -1,6 +1,7 @@
 "use client";
 
 import type * as Phaser from "phaser";
+import { EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { finishGames } from "@/app/play/actions";
@@ -153,6 +154,16 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
               <span className="px-2 py-1">Food {hud.food}</span>
               <span className="px-2 py-1">Kills {hud.kills}</span>
             </div>
+            {hud.hidden && hud.phase !== "over" && (
+              <p
+                className="font-pixel pointer-events-none absolute top-[4.75rem] right-3 flex items-center gap-1.5 rounded-sm border-2 border-emerald-500/80 bg-[#10241a]/90 px-2.5 py-1.5 text-[9px] text-emerald-200"
+                data-testid="hud-hidden"
+                title="Only tributes right next to you can see you"
+              >
+                <EyeOff className="size-3" aria-hidden />
+                Hidden
+              </p>
+            )}
             {hud.hint && (
               <p className="font-pixel pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-sm bg-black/70 px-3 py-1.5 text-[9px] text-amber-200">{hud.hint}</p>
             )}

@@ -2,6 +2,7 @@ import { Rng } from "../rng";
 import type { Vec2 } from "../state";
 import { type ArenaMap, nearWater, Tile, tileAt, walkableAt } from "./map";
 import { findPath, lineOfSight, nearestWalkable } from "./pathfinding";
+import { canSee, hiddenFrom } from "./perception";
 import {
   type ArenaItem,
   type ArenaState,
@@ -224,13 +225,15 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   const vision = night ? 5 : 9;
   const sinceStart = state.tick - COUNTDOWN_TICKS;
   const enemies = state.tributes.filter(
-    (o) => o !== t && o.alive && !allies(state, t, o) && dist(t.pos, o.pos) <= vision && lineOfSight(map, t.pos, o.pos),
+    (o) => o !== t && o.alive && !allies(state, t, o) && canSee(map, t.pos, o.pos, vision),
   );
   enemies.sort((a, b) => dist(t.pos, a.pos) - dist(t.pos, b.pos));
   const nearest = enemies[0];
   const armed = t.melee !== "none" || (t.hasBow && t.arrows > 0);
   const converge = state.tick > CONVERGE_TICK;
-  const retaliate = t.ai.targetId ? state.tributes.find((o) => o.id === t.ai.targetId && o.alive && dist(t.pos, o.pos) < vision + 3) : undefined;
+  const retaliate = t.ai.targetId
+    ? state.tributes.find((o) => o.id === t.ai.targetId && o.alive && dist(t.pos, o.pos) < vision + 3 && !hiddenFrom(map, t.pos, o.pos))
+    : undefined;
 
   if (t.hunger < 55) eat(t);
 
@@ -306,7 +309,11 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
 function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   t.sprinting = false;
   const target = t.ai.targetId ? state.tributes.find((o) => o.id === t.ai.targetId) : undefined;
-  if (target?.alive) {
+  if (target?.alive && hiddenFrom(map, t.pos, target.pos)) {
+    // Lost them in the cover: search where they were last seen.
+    t.ai.targetId = undefined;
+    setGoal(map, t, t.ai.goal ?? { ...target.pos }, "wander");
+  } else if (target?.alive) {
     const d = dist(t.pos, target.pos);
     t.angle = angleTo(t.pos, target.pos);
     const reach = MELEE[t.melee].reach;

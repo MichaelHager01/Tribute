@@ -10,6 +10,7 @@ export const Tile = {
   Cave: 5,
   Cornucopia: 6,
   Plate: 7,
+  TallGrass: 8,
 } as const;
 export type TileId = (typeof Tile)[keyof typeof Tile];
 
@@ -31,6 +32,8 @@ export type ArenaMap = {
   /** Walkable tiles next to water, where tributes can drink. */
   shore: Vec2[];
   landmarks: Landmark[];
+  /** 1 where a tile is hiding cover (tall plants): a tribute there is seen only from the 8 tiles around it. */
+  cover: Uint8Array;
 };
 
 export function tileAt(map: ArenaMap, x: number, y: number): TileId {
@@ -41,7 +44,14 @@ export function tileAt(map: ArenaMap, x: number, y: number): TileId {
 }
 
 export function isWalkable(tile: TileId): boolean {
-  return tile === Tile.Grass || tile === Tile.Wheat || tile === Tile.Cave || tile === Tile.Plate;
+  return tile === Tile.Grass || tile === Tile.Wheat || tile === Tile.Cave || tile === Tile.Plate || tile === Tile.TallGrass;
+}
+
+export function inCover(map: ArenaMap, pos: Vec2): boolean {
+  const tx = Math.floor(pos.x);
+  const ty = Math.floor(pos.y);
+  if (tx < 0 || ty < 0 || tx >= map.width || ty >= map.height) return false;
+  return map.cover[ty * map.width + tx] === 1;
 }
 
 export function walkableAt(map: ArenaMap, x: number, y: number): boolean {
@@ -158,6 +168,23 @@ export function generate74thArena(seed = 74): ArenaMap {
   }
   for (let i = 0; i < tiles.length; i++) if (!seen[i] && isWalkable(tiles[i] as TileId)) tiles[i] = tiles[i] === Tile.Cave ? Tile.Rock : Tile.Tree;
 
+  // Patches of tall grass in the clearings, away from the plain. Placed last and only over open
+  // grass so the rest of the layout (and everything reachable) is unchanged.
+  for (let patches = 0, tries = 0; patches < 9 && tries < 400; tries++) {
+    const c = { x: rng.int(4, width - 5), y: rng.int(4, height - 5) };
+    if (dist(c.x, c.y, center) < 18 || get(c.x, c.y) !== Tile.Grass) continue;
+    const rx = rng.range(2, 3.6);
+    const ry = rng.range(1.6, 3);
+    for (let y = c.y - 4; y <= c.y + 4; y++) {
+      for (let x = c.x - 4; x <= c.x + 4; x++) {
+        if (get(x, y) === Tile.Grass && dist(x, y, c, rx, ry) < rng.range(0.8, 1.15)) set(x, y, Tile.TallGrass);
+      }
+    }
+    patches++;
+  }
+  const cover = new Uint8Array(width * height);
+  for (let i = 0; i < tiles.length; i++) if (tiles[i] === Tile.Wheat || tiles[i] === Tile.TallGrass) cover[i] = 1;
+
   const landmarks: Landmark[] = [
     { id: "cornucopia", label: "Cornucopia", pos: { x: center.x, y: center.y - 1 } },
     { id: "forest", label: "Forest", pos: { x: 7.5, y: 40.5 } },
@@ -166,7 +193,7 @@ export function generate74thArena(seed = 74): ArenaMap {
     { id: "grain-field", label: "Grain field", pos: { x: 20.5, y: 57.5 } },
     { id: "cave", label: "Cave", pos: { x: 17.5, y: 12.5 } },
   ];
-  const map: ArenaMap = { id: "g74-forest", width, height, tiles, center, plates, shore: [], landmarks };
+  const map: ArenaMap = { id: "g74-forest", width, height, tiles, center, plates, shore: [], landmarks, cover };
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       if (!isWalkable(get(x, y) as TileId)) continue;

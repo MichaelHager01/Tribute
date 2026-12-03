@@ -18,6 +18,8 @@ import {
   DAYLIGHT_TICKS,
   type Entrant,
   generate74thArena,
+  hiddenFrom,
+  inCover,
   isNight,
   type ItemKind,
   nearWater,
@@ -62,6 +64,8 @@ export type ArenaHud = {
   kills: number;
   hint: string | null;
   closing: boolean;
+  /** The player is in cover: only tributes in the 8 tiles around them can see them. */
+  hidden: boolean;
 };
 
 const T = 16;
@@ -261,6 +265,7 @@ export class ArenaScene extends Phaser.Scene {
       this.game.events.emit("cannon", { name: e.name, district: e.district, cause: e.cause, isPlayer: e.tributeId === this.player().id });
     } else if (e.type === "swing") {
       const t = this.state.tributes.find((x) => x.id === e.tributeId)!;
+      if (!t.isPlayer && hiddenFrom(this.map, this.player().pos, t.pos)) return;
       this.swings.push({ x: t.pos.x * T, y: t.pos.y * T - 8, angle: e.angle, life: 6 });
     } else if (e.type === "warning" || e.type === "message") {
       this.game.events.emit("hud-message", e.text);
@@ -292,6 +297,7 @@ export class ArenaScene extends Phaser.Scene {
       kills: p.kills,
       hint: near ? "E: pick up" : nearWater(this.map, p.pos) && p.thirst < 100 ? "E: drink" : null,
       closing: this.state.safeRadius < Infinity,
+      hidden: p.alive && inCover(this.map, p.pos),
     };
   }
 
@@ -302,12 +308,15 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private render() {
+    const viewer = this.player();
     for (const t of this.state.tributes) {
       const s = this.sprites.get(t.id)!;
-      if (!t.alive) {
+      // The player sees by the same cover rule as everyone else.
+      if (!t.alive || (!t.isPlayer && viewer.alive && hiddenFrom(this.map, viewer.pos, t.pos))) {
         s.setVisible(false);
         continue;
       }
+      s.setVisible(true).setAlpha(t.isPlayer && inCover(this.map, t.pos) ? 0.6 : 1);
       s.setPosition(Math.round(t.pos.x * T), Math.round(t.pos.y * T)).setDepth(t.pos.y * T);
       const dir = facing(Math.cos(t.angle), Math.sin(t.angle));
       animateCharacter(s, s.texture.key, dir, t.moving);
@@ -387,6 +396,16 @@ export class ArenaScene extends Phaser.Scene {
           case Tile.Wheat:
             px(x, y, T, T, "#c9b45a");
             for (let i = 0; i < 16; i += 3) px(x + i, y + rng.int(0, 3), 1, 12, "#a8923f");
+            break;
+          case Tile.TallGrass:
+            px(x, y, T, T, "#4c8433");
+            for (let i = 0; i < 16; i += 2) {
+              const h = rng.int(8, 13);
+              const top = rng.int(0, 3);
+              px(x + i, y + top, 1, h, rng.chance(0.5) ? "#2f6224" : "#3b7029");
+              px(x + i + 1, y + top + rng.int(1, 3), 1, h - 2, rng.chance(0.6) ? "#76b04f" : "#5f9a40");
+            }
+            px(x, y + 14, T, 2, "#2f6224");
             break;
           case Tile.Rock:
             px(x, y, T, T, "#7d7a74");
