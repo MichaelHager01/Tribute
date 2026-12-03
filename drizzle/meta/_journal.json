@@ -36,6 +36,20 @@
       "when": 1796330299922,
       "tag": "0004_mentorships_left",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796332132509,
+      "tag": "0005_mentor_decay",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796332133176,
+      "tag": "0006_drop_mentorships_left",
+      "breakpoints": true
     }
   ]
 }

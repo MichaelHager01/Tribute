@@ -1,0 +1,1 @@
+ALTER TABLE "tributes" ADD COLUMN "mentorships_since_win" integer DEFAULT 0 NOT NULL;

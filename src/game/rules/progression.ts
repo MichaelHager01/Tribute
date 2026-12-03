@@ -63,15 +63,28 @@ export function levelFor(experience: number): number {
   return 1 + Math.floor(experience / 200);
 }
 
-/** Each win gives that victor this many mentorships; unused ones don't stack past it. */
-export const MENTORSHIPS_PER_WIN = 2;
-
-export function mentorshipsAfterWin(current: number): number {
-  return Math.min(MENTORSHIPS_PER_WIN, Math.max(0, current) + MENTORSHIPS_PER_WIN);
+/**
+ * Mentoring is unlimited, but each mentorship since the victor's last win pays half the previous
+ * one: 100%, 50%, 25%, ... A new victory resets the victor to 100%.
+ */
+export function mentorMultiplier(mentorshipsSinceWin: number): number {
+  return 1 / 2 ** Math.max(0, mentorshipsSinceWin);
 }
 
-export function canMentor(mentorshipsLeft: number): boolean {
-  return mentorshipsLeft > 0;
+/** Awards for a mentorship at a given step since the last win, rounded down. */
+export function decayedMentorAwards(input: { placement: number; won: boolean; mentorshipsSinceWin: number }) {
+  const full = mentorAwards(input);
+  const m = mentorMultiplier(input.mentorshipsSinceWin);
+  return { experience: Math.floor(full.experience * m), fame: Math.floor(full.fame * m) };
+}
+
+/** What the next mentorship can pay, from a poor finish to a win. Shown on the main screen. */
+export function nextMentorPayout(mentorshipsSinceWin: number) {
+  return {
+    percent: Math.round(mentorMultiplier(mentorshipsSinceWin) * 1000) / 10,
+    min: decayedMentorAwards({ placement: 24, won: false, mentorshipsSinceWin }),
+    max: decayedMentorAwards({ placement: 1, won: true, mentorshipsSinceWin }),
+  };
 }
 
 export type Trophy = "bronze" | "silver" | "gold";

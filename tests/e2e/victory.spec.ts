@@ -48,7 +48,7 @@ async function mentorOnce(page: Page, victor: string, opts: { advice?: string; g
   await expect(page.getByTestId("mentor-award")).toHaveCount(0);
 }
 
-test("victory: Village cutscene, awards, victor home, mentoring limit, and buying a better district", async ({ page }) => {
+test("victory: Village cutscene, awards, victor home, mentoring decay, and buying a better district", async ({ page }) => {
   test.setTimeout(300_000);
   const { experience, fame } = await winAndComeHome(page, "Hollis Dray", { watchVillage: true });
 
@@ -65,18 +65,19 @@ test("victory: Village cutscene, awards, victor home, mentoring limit, and buyin
   await expect(home.locator("canvas")).toBeVisible();
   await expect(home).toContainText("bronze trophy");
 
-  // Mentoring: 2 per win, enforced on the server. Fast Games spare the mentee.
+  // Mentoring is unlimited, but each mentorship since the last win pays half (server-side).
+  // Fast Games spare the mentee, so each mentee wins: 110 experience, then 55, then 27.
   const mentorOption = page.getByTestId("option-mentor");
-  await expect(mentorOption).toContainText("Mentorships left: 2/2");
+  await expect(mentorOption).toContainText("Next mentorship pays 100%: 30–110 experience, 10–45 fame");
   await mentorOnce(page, "Hollis Dray", { advice: "Hunt", gift: "Send medicine" });
   const afterMentor = Number(await page.getByTestId("experience").textContent());
-  expect(afterMentor).toBeGreaterThanOrEqual(experience + 30);
-  await expect(mentorOption).toContainText("Mentorships left: 1/2");
+  expect(afterMentor).toBe(experience + 110);
+  await expect(mentorOption).toContainText("Next mentorship pays 50%: 15–55 experience, 5–22 fame");
   await mentorOnce(page, "Hollis Dray");
-  await expect(mentorOption).toContainText("Mentorships left: 0/2");
-  await expect(page.getByRole("button", { name: "Mentor: Hollis Dray" })).toBeDisabled();
-  await expect(mentorOption).toContainText("must win the Games again");
   const afterSecond = Number(await page.getByTestId("experience").textContent());
+  expect(afterSecond).toBe(afterMentor + 55);
+  await expect(mentorOption).toContainText("Next mentorship pays 25%: 7–27 experience, 2–11 fame");
+  await expect(page.getByRole("button", { name: "Mentor: Hollis Dray" })).toBeEnabled();
 
   // Spend experience on a better district for a new tribute.
   await page.getByRole("button", { name: "District 9 for 150 experience" }).click();

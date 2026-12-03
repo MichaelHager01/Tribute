@@ -1,0 +1,1 @@
+ALTER TABLE "tributes" DROP COLUMN "mentorships_left";

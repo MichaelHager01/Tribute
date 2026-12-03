@@ -12,7 +12,7 @@ import { appearanceSchema, type Appearance } from "@/content/appearance";
 import { ordinal } from "@/content/arenas";
 import { DISTRICTS } from "@/content/districts";
 import type { HomeData, RosterEntry } from "@/db/queries/tributes";
-import { DISTRICT_COSTS, MENTORSHIPS_PER_WIN, trophyFor } from "@/game/rules/progression";
+import { DISTRICT_COSTS, nextMentorPayout, trophyFor } from "@/game/rules/progression";
 
 const PHASE_LABELS: Record<string, string> = {
   district: "District declaration",
@@ -41,6 +41,11 @@ function useAction() {
       });
     },
   };
+}
+
+function mentorPayoutLabel(mentorshipsSinceWin: number): string {
+  const p = nextMentorPayout(mentorshipsSinceWin);
+  return `Next mentorship pays ${p.percent}%: ${p.min.experience}–${p.max.experience} experience, ${p.min.fame}–${p.max.fame} fame`;
 }
 
 function look(entry: RosterEntry): Appearance | null {
@@ -284,13 +289,12 @@ function Hub({ home }: { home: HomeData }) {
         <VictorOption
           title="Mentor a tribute"
           testId="option-mentor"
-          help="A victor guides their district's next tribute from outside the arena: advice and sponsor gifts. A slight gain in experience and fame, more if the mentee does well. Never risks the victor. Each win gives a victor 2 mentorships."
+          help="A victor guides their district's next tribute from outside the arena: advice and sponsor gifts. A slight gain in experience and fame, more if the mentee does well. Never risks the victor. Unlimited, but each mentorship since the victor's last win pays half the one before; a new win resets it to 100%."
           locked={!hasVictors}
           victors={home.victors}
           disabled={busy || action.pending}
           actionLabel="Mentor"
-          note={(v) => `Mentorships left: ${v.mentorshipsLeft}/${MENTORSHIPS_PER_WIN}`}
-          blockedReason={(v) => (v.mentorshipsLeft > 0 ? null : `No mentorships left. ${v.name} must win the Games again to earn ${MENTORSHIPS_PER_WIN} more.`)}
+          note={(v) => mentorPayoutLabel(v.mentorshipsSinceWin)}
           onPick={(id) => action.run(() => mentorWith(id), "/play/mentor")}
         />
       </div>
@@ -310,7 +314,6 @@ function VictorOption({
   onPick,
   testId,
   note,
-  blockedReason,
 }: {
   title: string;
   help: string;
@@ -320,9 +323,8 @@ function VictorOption({
   actionLabel: string;
   onPick: (id: string) => void;
   testId: string;
-  /** Extra line under a victor, and a reason they can't be picked (grays out the button). */
+  /** Extra line under a victor. */
   note?: (v: RosterEntry) => string | null;
-  blockedReason?: (v: RosterEntry) => string | null;
 }) {
   return (
     <div
@@ -341,20 +343,18 @@ function VictorOption({
       ) : (
         <ul className="space-y-1">
           {victors.map((v) => {
-            const blocked = blockedReason?.(v) ?? null;
             const extra = note?.(v) ?? null;
             return (
-              <li key={v.id} className={`text-sm ${blocked ? "opacity-60" : ""}`} data-victor={v.name}>
+              <li key={v.id} className="text-sm" data-victor={v.name}>
                 <div className="flex items-center justify-between gap-2">
                   <span>
                     {v.name} <span className="text-xs text-muted-foreground">D{v.district}</span>
                   </span>
-                  <Button size="xs" variant="outline" disabled={disabled || !!blocked} onClick={() => onPick(v.id)} aria-label={`${actionLabel}: ${v.name}`}>
+                  <Button size="xs" variant="outline" disabled={disabled} onClick={() => onPick(v.id)} aria-label={`${actionLabel}: ${v.name}`}>
                     {actionLabel}
                   </Button>
                 </div>
                 {extra && <p className="text-xs text-muted-foreground">{extra}</p>}
-                {blocked && <p className="text-xs text-stone-400">{blocked}</p>}
               </li>
             );
           })}
@@ -421,9 +421,7 @@ function Roster({ victors, fallen }: { victors: RosterEntry[]; fallen: RosterEnt
                         <span className="block text-xs text-muted-foreground">
                           Fame <span className="text-amber-300">{v.fame}</span> · Games {v.gamesPlayed} · Wins {v.wins} · Kills {v.kills}
                         </span>
-                        <span className="block text-xs text-muted-foreground">
-                          Mentorships left: {v.mentorshipsLeft}/{MENTORSHIPS_PER_WIN}
-                        </span>
+                        <span className="block text-xs text-muted-foreground">{mentorPayoutLabel(v.mentorshipsSinceWin)}</span>
                       </span>
                     </button>
                   </li>

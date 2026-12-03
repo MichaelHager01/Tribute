@@ -13,7 +13,7 @@ import { trainSkill, TRAINING_HOURS, hoursSpent } from "@/game/rules/training";
 import type { Gender } from "@/content/appearance";
 import { type AllianceState, EMPTY_ALLIANCES } from "@/game/rules/alliances";
 import { generateRoster, type RosterTribute } from "@/game/rules/roster";
-import { levelFor, mentorshipsAfterWin, victoryAwards } from "@/game/rules/progression";
+import { levelFor, victoryAwards } from "@/game/rules/progression";
 import { activeRunWhere, type ActiveTribute } from "./tributes";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -351,7 +351,8 @@ export async function finishGamesForUser(
         gamesPlayed: tribute.gamesPlayed + 1,
         wins: tribute.wins + (result.won ? 1 : 0),
         totalKills: tribute.totalKills + result.kills,
-        ...(result.won ? { mentorshipsLeft: mentorshipsAfterWin(tribute.mentorshipsLeft) } : {}),
+        // A new victory resets mentoring payouts to 100%.
+        ...(result.won ? { mentorshipsSinceWin: 0 } : {}),
       })
       .where(eq(tributes.id, tribute.id));
 

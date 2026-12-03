@@ -3,14 +3,14 @@ import { DISTRICTS } from "@/content/districts";
 import { generateRoster } from "@/game/rules/roster";
 import { rollNewTribute } from "@/game/rules/new-tribute";
 import {
-  canMentor,
+  decayedMentorAwards,
   DISTRICT_COSTS,
   districtCost,
   isFreeRollDistrict,
   levelFor,
   mentorAwards,
-  MENTORSHIPS_PER_WIN,
-  mentorshipsAfterWin,
+  mentorMultiplier,
+  nextMentorPayout,
   trophyFor,
   victoryAwards,
 } from "@/game/rules/progression";
@@ -112,19 +112,24 @@ describe("mentor Games in the sim", () => {
   });
 });
 
-describe("mentoring limit", () => {
-  it("gives each win 2 mentorships that never stack past 2", () => {
-    expect(MENTORSHIPS_PER_WIN).toBe(2);
-    expect(mentorshipsAfterWin(0)).toBe(2);
-    expect(mentorshipsAfterWin(1)).toBe(2);
-    expect(mentorshipsAfterWin(2)).toBe(2);
-    expect(mentorshipsAfterWin(-3)).toBe(2);
+describe("mentoring payout decay", () => {
+  it("halves with each mentorship since the last win", () => {
+    expect([0, 1, 2, 3].map(mentorMultiplier)).toEqual([1, 0.5, 0.25, 0.125]);
   });
 
-  it("only allows mentoring with mentorships left", () => {
-    expect(canMentor(2)).toBe(true);
-    expect(canMentor(1)).toBe(true);
-    expect(canMentor(0)).toBe(false);
+  it("rounds awards down and never runs out", () => {
+    const win = { placement: 1, won: true };
+    expect(decayedMentorAwards({ ...win, mentorshipsSinceWin: 0 })).toEqual({ experience: 110, fame: 45 });
+    expect(decayedMentorAwards({ ...win, mentorshipsSinceWin: 1 })).toEqual({ experience: 55, fame: 22 });
+    expect(decayedMentorAwards({ ...win, mentorshipsSinceWin: 2 })).toEqual({ experience: 27, fame: 11 });
+    expect(decayedMentorAwards({ placement: 12, won: false, mentorshipsSinceWin: 3 })).toEqual({ experience: 3, fame: 1 });
+    expect(decayedMentorAwards({ placement: 12, won: false, mentorshipsSinceWin: 20 })).toEqual({ experience: 0, fame: 0 });
+  });
+
+  it("shows the next mentorship's percent and payout range", () => {
+    expect(nextMentorPayout(0)).toEqual({ percent: 100, min: { experience: 30, fame: 10 }, max: { experience: 110, fame: 45 } });
+    expect(nextMentorPayout(1).percent).toBe(50);
+    expect(nextMentorPayout(3).percent).toBe(12.5);
   });
 });
 
