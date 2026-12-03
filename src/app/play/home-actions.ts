@@ -3,7 +3,7 @@
 import { headers } from "next/headers";
 import { z } from "zod";
 import { finishMentorship, startMentorship } from "@/db/queries/mentor";
-import { clearPendingAward, createTribute, startVictorRun } from "@/db/queries/tributes";
+import { clearPendingAward, createTribute, discardActiveRun, startVictorRun } from "@/db/queries/tributes";
 import { DISTRICT_COSTS } from "@/game/rules/progression";
 import { auth } from "@/lib/auth";
 
@@ -54,4 +54,11 @@ export async function acknowledgeAward(): Promise<Result> {
   if (!user) return SIGNED_OUT;
   await clearPendingAward(user.id);
   return { ok: true };
+}
+
+/** Discards an unfinished tribute who hasn't been reaped yet (refunding a bought district). */
+export async function discardTribute(): Promise<Result> {
+  const user = await sessionUser();
+  if (!user) return SIGNED_OUT;
+  return discardActiveRun(user.id);
 }

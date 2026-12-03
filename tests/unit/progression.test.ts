@@ -6,6 +6,7 @@ import {
   decayedMentorAwards,
   DISTRICT_COSTS,
   districtCost,
+  isDiscardableRun,
   isFreeRollDistrict,
   levelFor,
   mentorAwards,
@@ -139,5 +140,17 @@ describe("victor home trophy", () => {
     expect(trophyFor(59)).toBe("bronze");
     expect(trophyFor(60)).toBe("silver");
     expect(trophyFor(150)).toBe("gold");
+  });
+});
+
+describe("unfinished tributes never block the main screen", () => {
+  it("lets a new tribute be replaced until the Reaping", () => {
+    for (const phase of ["district", "creation", "backstory"]) expect(isDiscardableRun("in_progress", phase)).toBe(true);
+    for (const phase of ["reaping", "training", "private_session", "interview", "games"]) expect(isDiscardableRun("in_progress", phase)).toBe(false);
+  });
+
+  it("never discards a victor who went back into the Games", () => {
+    expect(isDiscardableRun("victor", "reaping")).toBe(false);
+    expect(isDiscardableRun("victor", "district")).toBe(false);
   });
 });

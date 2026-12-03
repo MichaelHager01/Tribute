@@ -100,6 +100,40 @@ test("a victor can go back into the Games", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Mentor: Maren Holt" })).toBeDisabled();
 });
 
+test("regression: a 160-experience victor with an unfinished tribute can buy District 9 and send the victor back in", async ({ page }) => {
+  test.setTimeout(300_000);
+  const { experience } = await winAndComeHome(page, "Ansel Ward");
+  expect(experience).toBeGreaterThanOrEqual(150);
+
+  // Leave a new tribute unfinished (the state Michael's account was stuck in).
+  await page.getByRole("button", { name: "Free roll (District 10–12)" }).click();
+  await expect(phase(page)).toHaveAttribute("data-phase", "district");
+  await page.getByRole("link", { name: /Main screen/ }).click();
+  await expect(page.getByTestId("discard-note")).toBeVisible();
+  await expect(page.getByTestId("blocked-reason")).toHaveCount(0);
+
+  // Buying District 9 replaces the unfinished tribute.
+  const buy = page.getByRole("button", { name: "District 9 for 150 experience" });
+  await expect(buy).toBeEnabled();
+  await buy.click();
+  await expect(page.getByTestId("district-number")).toHaveText("9", { timeout: 10_000 });
+  await page.getByRole("link", { name: /Main screen/ }).click();
+  await expect(page.getByTestId("experience")).toHaveText(String(experience - 150));
+  await expect(page.getByTestId("discard-note")).toContainText("refunds the 150 experience spent on District 9");
+
+  // Sending the victor back in replaces it again and refunds the 150.
+  const sendBack = page.getByRole("button", { name: "Send back in: Ansel Ward" });
+  await expect(sendBack).toBeEnabled();
+  await sendBack.click();
+  await expect(phase(page)).toHaveAttribute("data-phase", "reaping");
+  await expect(page.getByTestId("welcome")).toContainText("Ansel Ward");
+  await page.getByRole("link", { name: /Main screen/ }).click();
+  await expect(page.getByTestId("experience")).toHaveText(String(experience));
+  await expect(page.getByTestId("active-run")).toContainText("Victor back in the Games");
+  await expect(page.getByTestId("blocked-reason")).toContainText("Use Continue above");
+  await expect(page.getByRole("button", { name: "District 9 for 150 experience" })).toBeDisabled();
+});
+
 test("the dev switch is off by default and turns back off", async ({ page }) => {
   test.setTimeout(150_000);
   await playToArena(page, "Corin Ashdown", { beforeRise: "inspect-switch" });

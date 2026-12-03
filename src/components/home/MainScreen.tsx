@@ -4,7 +4,7 @@ import { Lock } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
-import { acknowledgeAward, mentorWith, newTribute, sendVictorBack } from "@/app/play/home-actions";
+import { acknowledgeAward, discardTribute, mentorWith, newTribute, sendVictorBack } from "@/app/play/home-actions";
 import { PhaserGame } from "@/components/game/PhaserGame";
 import { PixelPortrait } from "@/components/game/PixelPortrait";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -36,7 +36,10 @@ function useAction() {
       setError(null);
       startTransition(async () => {
         const r = await action();
-        if (r.ok) router.push(to);
+        if (r.ok) {
+          router.push(to);
+          router.refresh();
+        }
         else setError(r.error);
       });
     },
@@ -190,7 +193,13 @@ function Hub({ home }: { home: HomeData }) {
   const action = useAction();
   const [ack, startAck] = useTransition();
   const hasVictors = home.victors.length > 0;
-  const busy = !!home.activeRun || !!home.mentoring;
+  // An unfinished tribute who hasn't been reaped yet never blocks: starting anything replaces it.
+  const busy = (!!home.activeRun && !home.activeRun.discardable) || !!home.mentoring;
+  const blockedReason = home.mentoring
+    ? `${home.mentoring.victorName} is mentoring. Finish that Games first.`
+    : home.activeRun && !home.activeRun.discardable
+      ? `${home.activeRun.name || "Your tribute"} is in the middle of a run. Use Continue above to finish it first.`
+      : null;
   const fame = home.victors.reduce((sum, v) => sum + v.fame, 0);
   const mentorAward = home.pendingAward?.kind === "mentor" ? home.pendingAward : null;
 
@@ -208,9 +217,22 @@ function Hub({ home }: { home: HomeData }) {
                 District {home.activeRun.district} · {PHASE_LABELS[home.activeRun.phase] ?? home.activeRun.phase}
               </p>
             </div>
-            <Link href="/play/run" className={buttonVariants()}>
-              Continue
-            </Link>
+            {home.activeRun.discardable && (
+              <p className="text-xs text-muted-foreground" data-testid="discard-note">
+                Not reaped yet. Starting something else below replaces this tribute
+                {home.activeRun.refund > 0 ? ` and refunds the ${home.activeRun.refund} experience spent on District ${home.activeRun.district}` : ""}.
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Link href="/play/run" className={buttonVariants({ className: "flex-1" })}>
+                Continue
+              </Link>
+              {home.activeRun.discardable && (
+                <Button variant="outline" disabled={action.pending} onClick={() => action.run(() => discardTribute(), "/play")}>
+                  Discard
+                </Button>
+              )}
+            </div>
           </div>
         ) : home.mentoring ? (
           <div className="flex flex-col justify-between gap-3 rounded-lg border border-emerald-500/50 bg-emerald-500/5 p-4">
@@ -236,6 +258,12 @@ function Hub({ home }: { home: HomeData }) {
             Dismiss
           </Button>
         </div>
+      )}
+
+      {blockedReason && (
+        <p className="rounded-md border border-amber-400/40 bg-amber-400/5 p-3 text-sm text-amber-100" data-testid="blocked-reason">
+          {blockedReason}
+        </p>
       )}
 
       {action.error && (

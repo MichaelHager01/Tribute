@@ -95,3 +95,10 @@ export function trophyFor(fame: number): Trophy {
   if (fame >= 60) return "silver";
   return "bronze";
 }
+
+/** A new tribute that hasn't reached the Reaping yet can be discarded without losing anything. */
+export const DISCARDABLE_PHASES = ["district", "creation", "backstory"] as const;
+
+export function isDiscardableRun(status: string, phase: string): boolean {
+  return status === "in_progress" && (DISCARDABLE_PHASES as readonly string[]).includes(phase);
+}

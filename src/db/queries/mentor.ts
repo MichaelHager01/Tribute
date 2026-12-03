@@ -8,7 +8,7 @@ import { games, mentorships, profiles, tributes } from "@/db/schema";
 import { decayedMentorAwards, levelFor } from "@/game/rules/progression";
 import { generateRoster, type RosterTribute } from "@/game/rules/roster";
 import { Rng } from "@/game/sim/rng";
-import { activeRunWhere } from "./tributes";
+import { clearForNewActivity } from "./tributes";
 
 const newSeed = () => randomInt(1, 0x7fffffff);
 
@@ -60,15 +60,8 @@ export async function startMentorship(userId: string, victorId: string): Promise
       .where(and(eq(tributes.id, victorId), eq(tributes.userId, userId), eq(tributes.status, "victor"), eq(tributes.currentPhase, "complete")))
       .for("update");
     if (!victor) return { ok: false as const, error: "That victor can't mentor right now." };
-    const [run] = await tx.select({ id: tributes.id }).from(tributes).where(activeRunWhere(userId)).limit(1);
-    if (run) return { ok: false as const, error: "Finish your current tribute's run first." };
-    const [pending] = await tx
-      .select({ id: mentorships.id })
-      .from(mentorships)
-      .innerJoin(tributes, eq(tributes.id, mentorships.mentorTributeId))
-      .where(and(eq(tributes.userId, userId), eq(mentorships.outcome, "pending")))
-      .limit(1);
-    if (pending) return { ok: false as const, error: "You're already mentoring." };
+    const busy = await clearForNewActivity(tx, userId);
+    if (busy) return { ok: false as const, error: busy };
     const seed = newSeed();
     const arena = drawArena(new Rng(seed), { victor: false });
     const [game] = await tx

@@ -1,6 +1,6 @@
 import "server-only";
 import { randomInt } from "node:crypto";
-import { and, desc, eq, inArray, ne, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { drawArena } from "@/content/arenas";
 import type { Appearance, Gender } from "@/content/appearance";
 import { db } from "@/db";
@@ -8,7 +8,7 @@ import { games, gamesResults, mentorships, profiles, tributes } from "@/db/schem
 import type { PendingAward } from "@/db/schema/game";
 import { canAdvance, type Phase } from "@/game/rules/phases";
 import { rollNewTribute } from "@/game/rules/new-tribute";
-import { districtCost } from "@/game/rules/progression";
+import { districtCost, isDiscardableRun } from "@/game/rules/progression";
 import { Rng } from "@/game/sim/rng";
 
 export type ActiveTribute = typeof tributes.$inferSelect & {
@@ -38,9 +38,32 @@ export async function getActiveTribute(userId: string): Promise<ActiveTribute | 
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-async function hasActiveRunOrMentorship(tx: Tx, userId: string): Promise<string | null> {
-  const [run] = await tx.select({ id: tributes.id }).from(tributes).where(activeRunWhere(userId)).limit(1);
-  if (run) return "Finish your current tribute's run first.";
+/**
+ * Deletes an unfinished new tribute (before the Reaping) and its unused Games, refunding any
+ * experience spent on its district.
+ */
+async function discardRun(tx: Tx, userId: string, run: typeof tributes.$inferSelect) {
+  await tx.delete(tributes).where(eq(tributes.id, run.id));
+  if (run.currentGamesId) await tx.delete(games).where(and(eq(games.id, run.currentGamesId), eq(games.status, "pending")));
+  if (run.purchaseCost > 0) {
+    await tx.update(profiles).set({ experience: sql`${profiles.experience} + ${run.purchaseCost}` }).where(eq(profiles.userId, userId));
+  }
+}
+
+/**
+ * Clears the way for a new run or mentorship: an unfinished new tribute is discarded (and its
+ * district refunded); a run past the Reaping or a mentorship in progress blocks, with the reason.
+ */
+export async function clearForNewActivity(tx: Tx, userId: string): Promise<string | null> {
+  const [run] = await tx.select().from(tributes).where(activeRunWhere(userId)).limit(1).for("update");
+  if (run && !isDiscardableRun(run.status, run.currentPhase)) return "Finish your current tribute's run first.";
+  const blocker = await mentorshipBlocker(tx, userId);
+  if (blocker) return blocker;
+  if (run) await discardRun(tx, userId, run);
+  return null;
+}
+
+async function mentorshipBlocker(tx: Tx, userId: string): Promise<string | null> {
   const [mentoring] = await tx
     .select({ id: mentorships.id })
     .from(mentorships)
@@ -48,6 +71,17 @@ async function hasActiveRunOrMentorship(tx: Tx, userId: string): Promise<string 
     .where(and(eq(tributes.userId, userId), eq(mentorships.outcome, "pending")))
     .limit(1);
   return mentoring ? "Finish mentoring first." : null;
+}
+
+/** The player's explicit "discard this tribute" from the main screen. */
+export async function discardActiveRun(userId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  return db.transaction(async (tx) => {
+    const [run] = await tx.select().from(tributes).where(activeRunWhere(userId)).limit(1).for("update");
+    if (!run) return { ok: false as const, error: "There's no tribute to discard." };
+    if (!isDiscardableRun(run.status, run.currentPhase)) return { ok: false as const, error: "Only a tribute who hasn't been reaped yet can be discarded." };
+    await discardRun(tx, userId, run);
+    return { ok: true as const };
+  });
 }
 
 /** The arena of the player's most recent Games, so the next draw can avoid repeating it. */
@@ -76,9 +110,11 @@ export async function ensureProfile(userId: string, displayName: string) {
 export async function createTribute(userId: string, displayName: string, chosenDistrict?: number): Promise<{ ok: true } | { ok: false; error: string }> {
   return db.transaction(async (tx) => {
     await tx.insert(profiles).values({ userId, displayName }).onConflictDoNothing();
-    const [profile] = await tx.select().from(profiles).where(eq(profiles.userId, userId)).for("update");
-    const busy = await hasActiveRunOrMentorship(tx, userId);
+    const busy = await clearForNewActivity(tx, userId);
     if (busy) return { ok: false as const, error: busy };
+    // Read experience after any refund from a discarded tribute.
+    const [profile] = await tx.select().from(profiles).where(eq(profiles.userId, userId)).for("update");
+    const purchaseCost = chosenDistrict === undefined ? 0 : districtCost(chosenDistrict);
     if (chosenDistrict !== undefined) {
       const cost = districtCost(chosenDistrict);
       if (profile.experience < cost) return { ok: false as const, error: `District ${chosenDistrict} costs ${cost} experience. You have ${profile.experience}.` };
@@ -103,6 +139,7 @@ export async function createTribute(userId: string, displayName: string, chosenD
       creationSeed,
       currentPhase: "district",
       currentGamesId: game.id,
+      purchaseCost,
     });
     return { ok: true as const };
   });
@@ -120,7 +157,7 @@ export async function startVictorRun(userId: string, tributeId: string): Promise
       .where(and(eq(tributes.id, tributeId), eq(tributes.userId, userId), eq(tributes.status, "victor"), eq(tributes.currentPhase, "complete")))
       .for("update");
     if (!victor) return { ok: false as const, error: "That victor can't be sent back right now." };
-    const busy = await hasActiveRunOrMentorship(tx, userId);
+    const busy = await clearForNewActivity(tx, userId);
     if (busy) return { ok: false as const, error: busy };
     // Victors re-entering the Games can draw the victors-only 75th (owner decision 4).
     const arena = drawArena(new Rng(newSeed()), { lastArenaId: await lastArenaFor(tx, userId), victor: true });
@@ -175,7 +212,7 @@ export type RosterEntry = {
 export type HomeData = {
   experience: number;
   pendingAward: PendingAward | null;
-  activeRun: { name: string; district: number; phase: string; victor: boolean } | null;
+  activeRun: { name: string; district: number; phase: string; victor: boolean; discardable: boolean; refund: number } | null;
   mentoring: { victorName: string } | null;
   victors: RosterEntry[];
   fallen: RosterEntry[];
@@ -210,7 +247,16 @@ export async function getHome(userId: string, displayName: string): Promise<Home
   return {
     experience: profile.experience,
     pendingAward: profile.pendingAward ?? null,
-    activeRun: active ? { name: active.name, district: active.district, phase: active.currentPhase, victor: active.status === "victor" } : null,
+    activeRun: active
+      ? {
+          name: active.name,
+          district: active.district,
+          phase: active.currentPhase,
+          victor: active.status === "victor",
+          discardable: isDiscardableRun(active.status, active.currentPhase),
+          refund: active.purchaseCost,
+        }
+      : null,
     mentoring: mentoring ?? null,
     victors: rows.filter((t) => t.status === "victor").map(toEntry),
     fallen: rows.filter((t) => t.status === "fallen" && t.name).slice(0, 12).map(toEntry),

@@ -76,7 +76,9 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await expect(page).toHaveURL(/\/sign-in$/);
   await signIn(page, email);
   await expect(page.getByTestId("active-run")).toContainText("District declaration");
-  await expect(page.getByRole("button", { name: "Free roll (District 10–12)" })).toBeDisabled();
+  // An unfinished tribute (not reaped yet) never blocks the main screen; starting anything replaces it.
+  await expect(page.getByTestId("discard-note")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Free roll (District 10–12)" })).toBeEnabled();
   await page.getByTestId("active-run").getByRole("link", { name: "Continue" }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "district");
   await expect(number).toHaveAttribute("data-revealed", "true", { timeout: 10_000 });

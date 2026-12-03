@@ -126,6 +126,8 @@ export const tributes = pgTable(
     totalKills: integer("total_kills").notNull().default(0),
     /** Mentorships this victor has given since their last win; each one halves the next payout. */
     mentorshipsSinceWin: integer("mentorships_since_win").notNull().default(0),
+    /** Experience paid for this tribute's district, refunded if the tribute is discarded before the Reaping. */
+    purchaseCost: integer("purchase_cost").notNull().default(0),
     ...timestamps,
   },
   (t) => [

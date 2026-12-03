@@ -50,6 +50,13 @@
       "when": 1796332133176,
       "tag": "0006_drop_mentorships_left",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796334906173,
+      "tag": "0007_discard_and_backfill",
+      "breakpoints": true
     }
   ]
 }
