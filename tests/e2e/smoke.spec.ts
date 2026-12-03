@@ -121,11 +121,18 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await continueThroughPrivateSession(page);
   await expect(phase(page)).toHaveAttribute("data-phase", "interview");
   const expectedDetails = ["little brother", "fishing hook", "the river"];
+  const stage = page.getByTestId("interview-stage");
+  await expect(stage).toHaveAttribute("data-camera", "behind-tribute");
+  await expect(stage).toHaveAttribute("data-mood", "waiting");
   for (const [i, answer] of ["I'd tell him to keep the fire going.", "Grandpa made it for me before he passed.", "Haha, cold water and good fishing!"].entries()) {
     await expect(page.getByTestId("question")).toContainText(expectedDetails[i]);
     await page.getByLabel("Your answer").fill(answer);
     await page.getByRole("button", { name: "Answer" }).click();
     await expect(page.getByTestId("transcript")).toContainText(answer);
+    // The crowd acts out the reaction the scoring returned for this answer.
+    const reaction = (await page.getByTestId("transcript").locator("li").nth(i).locator("p").last().textContent())!;
+    await expect(page.getByTestId("crowd-reaction")).toContainText(reaction);
+    await expect(stage).toHaveAttribute("data-mood", /^(cheer|laugh|gasp|boo|silence)$/);
   }
   await expect(page.getByTestId("interview-result")).toBeVisible();
   await expect(page.getByTestId("capitol-feed").locator("li").first()).toBeVisible();

@@ -1,26 +1,15 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { continuePhase, submitInterviewAnswer } from "@/app/play/actions";
-import { PixelPortrait } from "@/components/game/PixelPortrait";
 import { Button } from "@/components/ui/button";
 import type { Appearance } from "@/content/appearance";
 import type { InterviewState } from "@/db/queries/run";
+import { crowdReactionFor } from "@/game/interview/crowd-reaction";
 import { ANSWER_MAX } from "@/game/rules/content-check";
 import { INTERVIEW_QUESTIONS } from "@/game/rules/interview";
+import { InterviewCrowdStage, type StagedReaction } from "./InterviewCrowdStage";
 import { usePhaseAction } from "./usePhaseAction";
-
-const CAESAR = {
-  bodyType: "a",
-  build: "average",
-  height: "average",
-  face: "round",
-  hairStyle: "short",
-  skinTone: "#f1d4c0",
-  hairColor: "#3b6fd6",
-  eyeColor: "#2b2b36",
-  outfitColor: "#1e2a6b",
-} as unknown as Appearance;
 
 export function InterviewStage({
   initial,
@@ -43,6 +32,12 @@ export function InterviewStage({
           10,
       )
     : 50;
+  const latest = state.feedback.at(-1);
+  const reaction = useMemo<StagedReaction | null>(
+    () =>
+      latest ? { ...crowdReactionFor(latest.reaction, latest.scores), answerIndex: state.feedback.length - 1, text: latest.reaction } : null,
+    [latest, state.feedback.length],
+  );
 
   return (
     <section className="mx-auto grid w-full max-w-6xl flex-1 gap-4 px-4 py-6 lg:grid-cols-[1fr_300px]">
@@ -52,25 +47,15 @@ export function InterviewStage({
           <h1 className="mt-2 text-2xl font-semibold">An evening with Caesar Flickerman</h1>
         </header>
 
-        <div className="relative flex items-end justify-center gap-16 overflow-hidden rounded-lg border-4 border-stone-800 bg-[linear-gradient(180deg,#1b1630_0%,#2b2050_55%,#6b2b4a_55%,#3a1a2a_100%)] px-6 pt-10 pb-4">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_30%_0%,rgba(255,230,180,0.25),transparent_45%),radial-gradient(ellipse_at_70%_0%,rgba(180,200,255,0.2),transparent_45%)]" />
-          <figure className="relative flex flex-col items-center gap-2">
-            <PixelPortrait appearance={CAESAR} scale={4} label="Caesar Flickerman" />
-            <figcaption className="font-pixel text-[9px] text-sky-300">Caesar Flickerman</figcaption>
-          </figure>
-          <figure className="relative flex flex-col items-center gap-2">
-            <PixelPortrait appearance={tribute.appearance} scale={4} label={tribute.name} />
-            <figcaption className="font-pixel text-[9px] text-amber-300">
-              {tribute.name}, District {tribute.district}
-            </figcaption>
-          </figure>
-          <div className="absolute top-3 left-3 w-40 rounded-sm bg-black/60 p-2">
-            <p className="font-pixel text-[8px] text-stone-300 uppercase">Audience</p>
-            <div className="mt-1 h-2 w-full rounded-sm bg-stone-800">
-              <div className="h-2 rounded-sm bg-amber-400 transition-all duration-700" style={{ width: `${meter}%` }} data-testid="audience-meter" />
-            </div>
-          </div>
-        </div>
+        <InterviewCrowdStage
+          tribute={tribute.appearance}
+          tributeName={`${tribute.name}, District ${tribute.district}`}
+          question={state.done ? null : (current ?? null)}
+          answerDraft={answer}
+          reaction={reaction}
+          waiting={pending}
+          meter={meter}
+        />
 
         <ol className="space-y-3" data-testid="transcript">
           {state.answers.map((a, i) => (
