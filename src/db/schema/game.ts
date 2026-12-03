@@ -55,6 +55,19 @@ export const mentorshipOutcome = pgEnum("mentorship_outcome", ["pending", "won",
 
 export type TributeAppearance = Partial<Appearance>;
 
+export type PendingAward = {
+  kind: "victory" | "mentor";
+  tributeId: string;
+  tributeName: string;
+  district: number;
+  gamesNumber: number;
+  experience: number;
+  fame: number;
+  kills?: number;
+  menteeName?: string;
+  menteePlacement?: number;
+};
+
 export const profiles = pgTable(
   "profiles",
   {
@@ -70,6 +83,8 @@ export const profiles = pgTable(
       .notNull()
       .default(sql`'{10,11,12}'::integer[]`),
     unlockedCosmetics: jsonb("unlocked_cosmetics").$type<string[]>().notNull().default([]),
+    /** The most recent award not yet shown (Victor's Village cutscene and count-up, or a mentoring result). */
+    pendingAward: jsonb("pending_award").$type<PendingAward | null>(),
     ...timestamps,
   },
   (t) => [
@@ -104,6 +119,11 @@ export const tributes = pgTable(
     currentGamesId: uuid("current_games_id").references((): AnyPgColumn => games.id, {
       onDelete: "set null",
     }),
+    /** Fame belongs to each tribute and grows with it over its Games. */
+    fame: integer("fame").notNull().default(0),
+    gamesPlayed: integer("games_played").notNull().default(0),
+    wins: integer("wins").notNull().default(0),
+    totalKills: integer("total_kills").notNull().default(0),
     ...timestamps,
   },
   (t) => [

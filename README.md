@@ -15,6 +15,16 @@ After logging in, a new player goes through the same steps a tribute does in the
 7. **The interview:** Caesar Flickerman asks three questions drawn from the tribute's backstory and training score (asking about their family, their token, or home), the player types their answers, and the crowd reacts. The answers are scored, and those scores set the tribute's starting popularity.
 8. **The Games:** the morning of the Games starts with the odds board, where the Capitol's betting odds for all 24 tributes come from their training scores, skills, and interviews. Then comes the 74th arena, played top-down in real time. Tributes launch from metal plates around the Cornucopia, then fight, hide, hunt for food, and find water until one is left. A cannon sounds for every tribute who falls. The Games end with a victory screen or a death screen.
 
+# Main Screen and Victors
+
+Every player lands on a main screen after logging in. It shows the account's **experience** (spent to create a new tribute from a better district) and the **fame** of the account's tributes (each tribute's own renown, which grows with every Games they survive). From there the player can:
+
+- **Create a new tribute:** a free random roll from Districts 10–12, or spend experience to pick a district. Costs are 50 experience to name one of Districts 10–12, then 150 (District 9), 200 (8), 250 (7), 300 (6), 400 (5), 500 (3), 700 (4), 850 (2), and 1000 (1).
+- **Play again as a victor:** send a living victor back into the Games. They keep their district, skills, and fame, and start at the Reaping. If they die, only that victor is lost.
+- **Mentor a tribute:** a victor watches their district's next tribute from outside the arena, at up to 8× speed, with four kinds of advice (hide, hunt, find water, avoid the Cornucopia) and three sponsor gifts (food, water, medicine, or a weapon). It never risks the victor.
+
+A win earns 150 experience plus 25 per kill and 10 per day survived, and the victor earns 25 fame plus 10 per kill and a quarter of their interview popularity. Mentoring earns 30 experience and 10 fame, plus 20 and 10 if the mentee finishes in the top three, plus 60 and 25 if they win. After a win, the victor walks into their district's Victor's Village in a short cutscene, the awards count up on screen, and the player goes back to the main screen, where the roster lists every living victor with their fame, Games, wins, and kills. A new tribute's death wipes the account's experience, but never its victors.
+
 # The Arena
 
 The arena simulation lives in _src/game/sim/arena_ and has no Phaser code in it, so the same Games plays out the same way every time from the same seed and inputs. The map is the 74th arena from the books: the Cornucopia on an open plain, forest all around, a lake with a stream running out of it, a field of tall grain, and a cave in a rocky outcrop.

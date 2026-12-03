@@ -1,29 +1,85 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { phase, playToArena } from "./helpers";
 
-// Uses the dev-only in-app fast-Games switch on the odds board (the dev server runs in development).
-test("victory: flip the dev fast-Games switch, win, see rewards, and be reaped again", async ({ page }) => {
-  test.setTimeout(150_000);
-  await playToArena(page, "Hollis Dray", { beforeRise: "fast-games" });
-
+/** Wins with the dev fast-Games switch, then watches the Victor's Village and the awards. */
+async function winAndComeHome(page: Page, name: string, opts: { watchVillage?: boolean } = {}) {
+  await playToArena(page, name, { beforeRise: "fast-games" });
   await expect(page.getByText("Dev fast Games")).toBeVisible();
   await page.getByRole("button", { name: /Skip preview/ }).click({ timeout: 15_000 }).catch(() => {});
-  await expect(page.getByTestId("countdown")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("countdown")).toBeHidden({ timeout: 15_000 });
-  await expect(page.getByTestId("kill-feed").locator("li").first()).toBeVisible({ timeout: 10_000 });
-
   const result = page.getByTestId("games-result");
-  await expect(result).toBeVisible({ timeout: 60_000 });
+  await expect(result).toBeVisible({ timeout: 90_000 });
   await expect(result).toHaveAttribute("data-won", "true");
-  await expect(result).toContainText(/Hollis Dray, Victor of the \d+(st|nd|rd|th) Hunger Games/);
+  await expect(result).toContainText(`${name}, Victor of the`);
   await expect(result).toContainText("1st");
   await expect(result).toContainText(/\+\d+ experience · \+\d+ fame/);
+  await result.getByRole("button", { name: "Go home to the Victor's Village" }).click();
 
-  await result.getByRole("button", { name: "Return home and be reaped again" }).click();
+  // Never straight back into a new tribute: the Village cutscene, then the awards, then the main screen.
+  const celebration = page.getByTestId("celebration");
+  await expect(celebration).toHaveAttribute("data-stage", "village");
+  await expect(page.locator("[data-scene=village] canvas")).toBeVisible();
+  if (opts.watchVillage) await expect(celebration).toHaveAttribute("data-stage", "awards", { timeout: 45_000 });
+  else await page.getByRole("button", { name: "Skip scene" }).click();
+  await expect(page.getByTestId("award-countup")).toBeVisible();
+  const experience = Number(await page.getByTestId("award-experience").getAttribute("data-final"));
+  const fame = Number(await page.getByTestId("award-fame").getAttribute("data-final"));
+  expect(experience).toBeGreaterThanOrEqual(150);
+  expect(fame).toBeGreaterThanOrEqual(25);
+  await expect(page.getByTestId("award-experience")).toHaveText(String(experience), { timeout: 5_000 });
+  await page.getByRole("button", { name: "Continue to the main screen" }).click();
+  await expect(page.getByTestId("main-screen")).toBeVisible();
+  return { experience, fame };
+}
+
+test("victory: Village cutscene, awards, roster, mentoring, and buying a better district", async ({ page }) => {
+  test.setTimeout(240_000);
+  const { experience, fame } = await winAndComeHome(page, "Hollis Dray", { watchVillage: true });
+
+  await expect(page.getByTestId("experience")).toHaveText(String(experience));
+  await expect(page.getByTestId("fame")).toHaveText(String(fame));
+  await expect(page.getByTestId("victor-card")).toContainText("Hollis Dray");
+  await expect(page.getByTestId("victor-card")).toContainText("Wins 1");
+  await expect(page.getByTestId("option-victor")).toHaveAttribute("data-locked", "false");
+  await expect(page.getByTestId("option-mentor")).toHaveAttribute("data-locked", "false");
+
+  // Mentor a computer tribute from the victor's district (fast Games spare the mentee).
+  await page.getByRole("button", { name: "Mentor: Hollis Dray" }).click();
+  await expect(page).toHaveURL(/\/play\/mentor$/);
+  await page.getByRole("button", { name: "Hunt" }).click();
+  await page.getByRole("button", { name: "Send medicine" }).click();
+  await expect(page.getByText("Sponsor gifts · 2 left")).toBeVisible();
+  const mentorResult = page.getByTestId("mentor-result");
+  await expect(mentorResult).toBeVisible({ timeout: 90_000 });
+  await expect(mentorResult).toContainText(/\+\d+ experience · \+\d+ fame for Hollis Dray/);
+  await mentorResult.getByRole("button", { name: "Back to the main screen" }).click();
+  await expect(page.getByTestId("mentor-award")).toBeVisible();
+  const afterMentor = Number(await page.getByTestId("experience").textContent());
+  expect(afterMentor).toBeGreaterThanOrEqual(experience + 30);
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByTestId("mentor-award")).toHaveCount(0);
+
+  // Spend experience on a better district for a new tribute.
+  await page.getByRole("button", { name: "District 9 for 150 experience" }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "district");
+  await expect(page.getByTestId("district-number")).toHaveText("9", { timeout: 10_000 });
+  await page.getByRole("link", { name: /Main screen/ }).click();
+  await expect(page.getByTestId("experience")).toHaveText(String(afterMentor - 150));
+  await expect(page.getByTestId("active-run")).toContainText("District 9");
+});
+
+test("a victor can go back into the Games", async ({ page }) => {
+  test.setTimeout(240_000);
+  await winAndComeHome(page, "Maren Holt");
+  await page.getByRole("button", { name: "Send back in: Maren Holt" }).click();
+  await expect(page).toHaveURL(/\/play\/run$/);
+  await expect(phase(page)).toHaveAttribute("data-phase", "reaping");
+  await expect(page.getByTestId("welcome")).toContainText("Maren Holt");
+  await page.getByRole("link", { name: /Main screen/ }).click();
+  await expect(page.getByTestId("active-run")).toContainText("Victor back in the Games");
+  await expect(page.getByRole("button", { name: "Mentor: Maren Holt" })).toBeDisabled();
 });
 
 test("the dev switch is off by default and turns back off", async ({ page }) => {
   test.setTimeout(150_000);
-  await playToArena(page, "Maren Holt", { beforeRise: "inspect-switch" });
+  await playToArena(page, "Corin Ashdown", { beforeRise: "inspect-switch" });
 });

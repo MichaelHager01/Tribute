@@ -230,6 +230,9 @@ function randomGoal(map: ArenaMap, rng: Rng, around: Vec2, minR: number, maxR: n
 }
 
 function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
+  // A mentor's advice changes how the mentee behaves: hunting plays like a Career, hiding like a loner.
+  const directive = state.directives?.[t.id];
+  const personality = directive === "hunt" ? "career" : directive === "hide" ? "loner" : t.ai.personality;
   const night = isNight(state.tick);
   const vision = night ? 5 : 9;
   const sinceStart = state.tick - COUNTDOWN_TICKS;
@@ -254,13 +257,13 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   }
 
   const aggressive =
-    t.ai.personality === "career" ||
+    personality === "career" ||
     converge ||
-    (t.ai.personality === "opportunist" && nearest && (nearest.hp < 50 || (armed && nearest.melee === "none")));
+    (personality === "opportunist" && nearest && (nearest.hp < 50 || (armed && nearest.melee === "none")));
   // During the bloodbath even Careers grab supplies first and only fight what's right next to them.
   const bloodbath = sinceStart < 50 * 20;
   const closeEnough = !bloodbath || (nearest && dist(t.pos, nearest.pos) < 3);
-  const target = retaliate ?? (nearest && aggressive && closeEnough && (armed || converge || t.ai.personality === "career") ? nearest : undefined);
+  const target = retaliate ?? (nearest && aggressive && closeEnough && (armed || converge || personality === "career") ? nearest : undefined);
   if (target) {
     t.ai.targetId = target.id;
     t.ai.goalKind = "hunt";
@@ -280,12 +283,12 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   }
 
   // Shy tributes back away from anyone close.
-  if (nearest && dist(t.pos, nearest.pos) < 4 && (t.ai.personality === "loner" || t.ai.personality === "survivalist")) {
+  if (nearest && dist(t.pos, nearest.pos) < 4 && (personality === "loner" || personality === "survivalist")) {
     const away = angleTo(nearest.pos, t.pos);
     return setGoal(map, t, randomGoal(map, rng, { x: t.pos.x + Math.cos(away) * 8, y: t.pos.y + Math.sin(away) * 8 }, 0, 3), "flee");
   }
 
-  if (t.thirst < 45 && t.ai.goalKind !== "water") {
+  if (t.thirst < (directive === "water" ? 85 : 45) && t.ai.goalKind !== "water") {
     let best = map.shore[0];
     for (const s of map.shore) if (dist(t.pos, s) < dist(t.pos, best)) best = s;
     return setGoal(map, t, best, "water");
@@ -297,8 +300,13 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   }
 
   // The bloodbath: Careers and some opportunists go for the Cornucopia, everyone grabs what's close.
+  if (directive === "avoid_cornucopia" && dist(t.pos, map.center) < 16 && t.ai.goalKind !== "flee") {
+    const away = angleTo(map.center, t.pos);
+    return setGoal(map, t, randomGoal(map, rng, { x: map.center.x + Math.cos(away) * 26, y: map.center.y + Math.sin(away) * 26 }, 0, 4), "flee");
+  }
+
   if (sinceStart < 40 * 20) {
-    const greedy = t.ai.personality === "career" || (t.ai.personality === "opportunist" && rng.chance(0.35));
+    const greedy = personality === "career" || (personality === "opportunist" && rng.chance(0.35));
     const range = greedy ? 14 : 5;
     const loot = nearestItem(state, t.pos, range, (i) => wantsItem(t, i) && dist(i.pos, map.center) < 13);
     if (loot) return setGoal(map, t, loot.pos, "loot");
@@ -315,9 +323,9 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
 
   if (!t.ai.goal || t.ai.path.length === 0 || t.ai.goalKind === "flee" || t.ai.goalKind === "loot" || t.ai.goalKind === "food") {
     const goal =
-      t.ai.personality === "career"
+      personality === "career"
         ? randomGoal(map, rng, map.center, 4, 26)
-        : t.ai.personality === "survivalist"
+        : personality === "survivalist"
           ? randomGoal(map, rng, rng.pick(map.shore), 2, 8)
           : randomGoal(map, rng, t.pos, 6, 18);
     setGoal(map, t, goal, "wander");
@@ -440,7 +448,7 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
   }
 
   if (state.fast && state.phase === "running" && (state.tick - COUNTDOWN_TICKS) % 20 === 0) {
-    const victims = state.tributes.filter((t) => t.alive && !t.isPlayer);
+    const victims = state.tributes.filter((t) => t.alive && !t.isPlayer && t.id !== state.spareId);
     if (victims.length > 0) kill(state, victims[rng.int(0, victims.length - 1)], "Eliminated by the dev fast-Games option");
   }
 
@@ -538,4 +546,23 @@ export function playerResult(state: ArenaState): GamesResult | null {
     killedBy: won ? null : (p.killedBy ?? null),
     daysSurvived: dayNumber(p.diedTick ?? state.tick),
   };
+}
+
+export type MentorGift = "food" | "water" | "medicine" | "weapon";
+
+/** A sponsor's silver parachute lands at the tribute's feet (mentor Games). */
+export function sendGift(state: ArenaState, tributeId: string, gift: MentorGift): boolean {
+  const t = state.tributes.find((x) => x.id === tributeId);
+  if (!t?.alive || state.phase === "over") return false;
+  if (gift === "food") t.food += 2;
+  else if (gift === "water") t.thirst = 100;
+  else if (gift === "medicine") t.hp = Math.min(t.maxHp, t.hp + 40);
+  else if (!t.hasBow && (t.skills.archery ?? 0) >= 2) {
+    t.hasBow = true;
+    t.arrows += 8;
+    t.equipped = "bow";
+  } else if (MELEE[t.melee].rank < MELEE.sword.rank) t.melee = "sword";
+  else t.arrows += 6;
+  state.events.push({ type: "message", text: `A silver parachute floats down to ${t.name}: ${gift}.` });
+  return true;
 }

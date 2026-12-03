@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { continueThroughPrivateSession, riseIntoArena } from "./helpers";
+import { continueThroughPrivateSession, freeRoll, riseIntoArena } from "./helpers";
 
 // Needs Postgres running, migrations applied, and the INVITE_CODES seeded (`pnpm db:setup`).
 const INVITE_CODE = process.env.E2E_INVITE_CODE ?? "PANEM-74";
@@ -51,8 +51,21 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await expect(page).toHaveURL(/\/sign-in$/);
   await signUp(page, email);
 
-  // 1. District declaration: a new player never lands straight in training.
-  await expect(phase(page)).toHaveAttribute("data-phase", "district");
+  // 0. Every player lands on the main screen: 0 experience and 0 fame, explained; victor and
+  // mentor options visible but locked.
+  await expect(page.getByTestId("main-screen")).toBeVisible();
+  await expect(page.getByTestId("experience")).toHaveText("0");
+  await expect(page.getByTestId("fame")).toHaveText("0");
+  await expect(page.getByText("Spend it to create a new tribute from a better district.")).toBeVisible();
+  await expect(page.getByText(/Each tribute's own renown/)).toBeVisible();
+  for (const option of ["option-victor", "option-mentor"]) {
+    await expect(page.getByTestId(option)).toHaveAttribute("data-locked", "true");
+    await expect(page.getByTestId(option)).toContainText("Win a Games");
+  }
+  await expect(page.getByRole("button", { name: "District 9 for 150 experience" })).toBeDisabled();
+
+  // 1. District declaration via the free roll.
+  await freeRoll(page);
   const number = page.getByTestId("district-number");
   await expect(number).toHaveAttribute("data-revealed", "true", { timeout: 10_000 });
   const district = (await number.textContent())?.trim();
@@ -62,6 +75,9 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   await signIn(page, email);
+  await expect(page.getByTestId("active-run")).toContainText("District declaration");
+  await expect(page.getByRole("button", { name: "Free roll (District 10–12)" })).toBeDisabled();
+  await page.getByTestId("active-run").getByRole("link", { name: "Continue" }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "district");
   await expect(number).toHaveAttribute("data-revealed", "true", { timeout: 10_000 });
   await expect(number).toHaveText(district!);
@@ -190,9 +206,11 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await expect(result).toContainText("24th");
   // The Capitol Feed reacts to the player's fall in the background (mock AI here).
   await expect(page.getByTestId("games-capitol-feed")).toContainText("has fallen", { timeout: 10_000 });
-  await result.getByRole("button", { name: "A new Reaping" }).click();
+  await result.getByRole("button", { name: "Back to the main screen" }).click();
 
-  // The fallen tribute is saved; the player is reaped again as a brand-new tribute.
-  await expect(phase(page)).toHaveAttribute("data-phase", "district");
-  await expect(page.getByTestId("welcome")).toHaveText("Welcome, Wren of Eleven");
+  // The fallen tribute is remembered on the main screen; no run is active.
+  await expect(page.getByTestId("main-screen")).toBeVisible();
+  await expect(page.getByTestId("main-screen").getByText("Wren Ashby")).toBeVisible();
+  await expect(page.getByTestId("active-run")).toHaveCount(0);
+  await expect(page.getByTestId("experience")).toHaveText("0");
 });

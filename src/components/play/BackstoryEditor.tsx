@@ -89,7 +89,7 @@ export function BackstoryEditor({
           </span>
           <div className="flex gap-2">
             {!step && (
-              <Link href="/play" className={buttonVariants({ variant: "ghost" })}>
+              <Link href="/play/run" className={buttonVariants({ variant: "ghost" })}>
                 Back
               </Link>
             )}

@@ -2,11 +2,13 @@ import * as Phaser from "phaser";
 import { ArenaScene } from "@/game/scenes/ArenaScene";
 import { ReapingScene } from "@/game/scenes/ReapingScene";
 import { TrainingScene } from "@/game/scenes/TrainingScene";
+import { VillageScene } from "@/game/scenes/VillageScene";
 
 export const SCENES = {
   arena: { key: "Arena", scene: ArenaScene, size: { width: 640, height: 480 } },
   reaping: { key: "Reaping", scene: ReapingScene, size: { width: 480, height: 360 } },
   training: { key: "Training", scene: TrainingScene, size: { width: 640, height: 480 } },
+  village: { key: "Village", scene: VillageScene, size: { width: 480, height: 360 } },
 } as const;
 
 export type SceneName = keyof typeof SCENES;
@@ -32,7 +34,7 @@ export function createGame(
     getComputedStyle(document.documentElement).getPropertyValue("--font-press-start").trim() || "monospace";
   game.scene.add(key, scene, true, { fontFamily, ...data });
   if (onEvent) {
-    for (const event of ["reaping-complete", "dialogue-line", "station", "watch", "propose", "alliance-offer", "hud", "hud-message", "games-over", "cannon", "arena-preview"]) {
+    for (const event of ["reaping-complete", "dialogue-line", "station", "watch", "propose", "alliance-offer", "hud", "hud-message", "games-over", "cannon", "arena-preview", "mentor-over", "village-complete"]) {
       game.events.on(event, (payload?: unknown) => onEvent(event, payload));
     }
   }

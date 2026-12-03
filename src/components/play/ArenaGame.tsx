@@ -234,12 +234,16 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
               )}
               {rewards && !rewards.won && (
                 <p className="text-sm text-stone-400">
-                  {rewards.accountReset ? "Your account's experience and fame are lost. Your victors live on." : "A cannon sounds for you. The Capitol moves on."}
+                  {rewards.victorFell
+                    ? "A victor falls for good. Your account and your other victors keep everything they've earned."
+                    : rewards.accountReset
+                      ? "Your account's experience is lost. Your victors live on."
+                      : "A cannon sounds for you. The Capitol moves on."}
                 </p>
               )}
               {saveError && <p className="text-sm text-destructive">{saveError}</p>}
-              <Button size="lg" disabled={!rewards && !saveError} onClick={() => router.refresh()}>
-                {result.won ? "Return home and be reaped again" : "A new Reaping"}
+              <Button size="lg" disabled={!rewards && !saveError} onClick={() => router.push("/play")}>
+                {result.won ? "Go home to the Victor's Village" : "Back to the main screen"}
               </Button>
             </div>
           </div>

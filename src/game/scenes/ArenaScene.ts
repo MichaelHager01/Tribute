@@ -23,6 +23,8 @@ import {
   type ItemKind,
   nearWater,
   playerResult,
+  sendGift,
+  type MentorGift,
   type PlayerInput,
   stepArena,
 } from "@/game/sim/arena";
@@ -38,6 +40,8 @@ export type ArenaSceneData = {
   fast?: boolean;
   /** Show the arena preview before the countdown (default true). */
   preview?: boolean;
+  /** Mentor Games: no player; the camera follows this mentee and the mentor sends advice and gifts. */
+  spectateId?: string;
 };
 
 export type ArenaPreviewStage = "overview" | "move-in" | "done";
@@ -106,6 +110,18 @@ export class ArenaScene extends Phaser.Scene {
     this.d = data;
     this.map = arenaMapFor(data.gamesNumber, data.seed);
     this.state = createArena(this.map, data.seed, data.entrants, { fast: process.env.NODE_ENV !== "production" && !!data.fast });
+    if (data.spectateId) {
+      this.state.spareId = data.spectateId;
+      this.state.directives = {};
+      const onAdvice = (advice: NonNullable<ArenaState["directives"]>[string]) => (this.state.directives![data.spectateId!] = advice);
+      const onGift = (gift: MentorGift) => sendGift(this.state, data.spectateId!, gift) && this.state.events.forEach((e) => this.onEvent(e));
+      this.game.events.on("mentor-advice", onAdvice);
+      this.game.events.on("mentor-gift", onGift);
+      this.events.once("shutdown", () => {
+        this.game.events.off("mentor-advice", onAdvice);
+        this.game.events.off("mentor-gift", onGift);
+      });
+    }
     this.paintMap();
     this.makeItemTextures();
 
@@ -232,8 +248,9 @@ export class ArenaScene extends Phaser.Scene {
     }
   }
 
+  /** The player, or in a mentor Games the mentee the camera follows. */
   private player() {
-    return this.state.tributes.find((t) => t.isPlayer)!;
+    return this.state.tributes.find((t) => t.isPlayer) ?? this.state.tributes.find((t) => t.id === this.d.spectateId)!;
   }
 
   private tick() {
@@ -242,7 +259,7 @@ export class ArenaScene extends Phaser.Scene {
     const p = this.player();
     const pointer = this.input.activePointer;
     const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
-    const input: PlayerInput = {
+    const input: PlayerInput = this.d.spectateId ? {} : {
       ...this.pending,
       move: {
         x: (k.RIGHT.isDown || k.D.isDown ? 1 : 0) - (k.LEFT.isDown || k.A.isDown ? 1 : 0),
@@ -257,6 +274,14 @@ export class ArenaScene extends Phaser.Scene {
     if (++this.hudTimer >= 4) {
       this.hudTimer = 0;
       this.game.events.emit("hud", this.hud());
+    }
+    if (this.d.spectateId && !this.over && (!p.alive || this.state.phase === "over")) {
+      this.over = true;
+      this.game.events.emit("hud", this.hud());
+      const won = p.alive && aliveCount(this.state) <= 1;
+      const result = { won, placement: won ? 1 : (p.placement ?? aliveCount(this.state) + 1), kills: p.kills, daysSurvived: dayNumber(p.diedTick ?? this.state.tick) };
+      this.time.delayedCall(1200, () => this.game.events.emit("mentor-over", result));
+      return;
     }
     if (this.state.phase === "over" && !this.over) {
       this.over = true;
@@ -310,7 +335,7 @@ export class ArenaScene extends Phaser.Scene {
 
   update(_time: number, delta: number) {
     if (this.previewing) this.layoutPreviewLabels();
-    else this.loop.advance(delta);
+    else this.loop.advance(delta * ((this.registry.get("speed") as number | undefined) ?? 1));
     this.render();
   }
 

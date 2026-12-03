@@ -23,7 +23,7 @@ async function Backstory() {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
         <p className="text-muted-foreground">Create your tribute first, then come back to write their backstory.</p>
-        <Link href="/play" className={buttonVariants()}>
+        <Link href="/play/run" className={buttonVariants()}>
           Back to the game
         </Link>
       </div>

@@ -13,7 +13,8 @@ import { trainSkill, TRAINING_HOURS, hoursSpent } from "@/game/rules/training";
 import type { Gender } from "@/content/appearance";
 import { type AllianceState, EMPTY_ALLIANCES } from "@/game/rules/alliances";
 import { generateRoster, type RosterTribute } from "@/game/rules/roster";
-import type { ActiveTribute } from "./tributes";
+import { levelFor, victoryAwards } from "@/game/rules/progression";
+import { activeRunWhere, type ActiveTribute } from "./tributes";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -21,7 +22,7 @@ async function lockActive(tx: Tx, userId: string) {
   const [row] = await tx
     .select()
     .from(tributes)
-    .where(and(eq(tributes.userId, userId), eq(tributes.status, "in_progress")))
+    .where(activeRunWhere(userId))
     .for("update");
   return row ?? null;
 }
@@ -222,7 +223,7 @@ export async function runPrivateSession(
       .values({ tributeId: tribute.id, gamesId: tribute.currentGamesId, ...values })
       .onConflictDoUpdate({ target: [training.tributeId, training.gamesId], set: values });
     // A bold move wins the crowd's attention either way (plan 4.6).
-    if (boldMove) await tx.update(profiles).set({ fame: sql`${profiles.fame} + ${BOLD_MOVE_FAME}` }).where(eq(profiles.userId, userId));
+    if (boldMove) await tx.update(tributes).set({ fame: sql`${tributes.fame} + ${BOLD_MOVE_FAME}` }).where(eq(tributes.id, tribute.id));
     return { ok: true as const, result: { score, demonstrated, boldMove, narration: sessionNarration(input, score) } };
   });
 }
@@ -308,12 +309,14 @@ export async function startGames(tribute: ActiveTribute): Promise<{ gamesNumber:
   return { gamesNumber: built ? tribute.games.gamesNumber : DEFAULT_ARENA.gamesNumber, seed: tribute.games.seed };
 }
 
-export type GamesRewards = { won: boolean; experience: number; fame: number; accountReset: boolean };
+export type GamesRewards = { won: boolean; experience: number; fame: number; accountReset: boolean; victorFell: boolean };
 
 /**
  * Records the player's Games. Single-player results are computed in the browser (plan 8.4);
- * the server bounds-checks them and applies the owner's progression rules: a win adds
- * experience and fame, a non-victor's death wipes the account's progress except its victors.
+ * the server bounds-checks them and applies the owner's progression rules:
+ * - a win adds account experience and the victor's own fame, and queues the Village cutscene;
+ * - a new tribute's death wipes the account's experience (victors are kept);
+ * - a returning victor's death moves only that victor to the Fallen.
  */
 export async function finishGamesForUser(
   userId: string,
@@ -322,10 +325,12 @@ export async function finishGamesForUser(
   return db.transaction(async (tx) => {
     const tribute = await lockActive(tx, userId);
     if (!tribute || tribute.currentPhase !== "games" || !tribute.currentGamesId) return { ok: false as const, error: "These Games are already over." };
+    const returningVictor = tribute.status === "victor";
     const [interview] = await tx
       .select({ popularity: interviews.startingPopularity })
       .from(interviews)
       .where(and(eq(interviews.tributeId, tribute.id), eq(interviews.gamesId, tribute.currentGamesId)));
+    const [game] = await tx.select({ gamesNumber: games.gamesNumber }).from(games).where(eq(games.id, tribute.currentGamesId));
     await tx.insert(gamesResults).values({
       gamesId: tribute.currentGamesId,
       tributeId: tribute.id,
@@ -335,27 +340,45 @@ export async function finishGamesForUser(
       daysSurvived: result.daysSurvived,
     });
     await tx.update(games).set({ status: "completed", endedAt: new Date() }).where(eq(games.id, tribute.currentGamesId));
+
+    const awards = result.won ? victoryAwards({ kills: result.kills, daysSurvived: result.daysSurvived, popularity: interview?.popularity ?? null }) : { experience: 0, fame: 0 };
     await tx
       .update(tributes)
-      .set({ status: result.won ? "victor" : "fallen", currentPhase: "complete" })
+      .set({
+        status: result.won ? "victor" : "fallen",
+        currentPhase: "complete",
+        fame: tribute.fame + awards.fame,
+        gamesPlayed: tribute.gamesPlayed + 1,
+        wins: tribute.wins + (result.won ? 1 : 0),
+        totalKills: tribute.totalKills + result.kills,
+      })
       .where(eq(tributes.id, tribute.id));
 
     const [profile] = await tx.select().from(profiles).where(eq(profiles.userId, userId)).for("update");
-    let rewards: GamesRewards;
     if (result.won) {
-      const experience = 150 + result.kills * 25 + result.daysSurvived * 10;
-      const fame = 25 + result.kills * 10 + Math.round((interview?.popularity ?? 0) / 4);
-      const total = profile.experience + experience;
+      const total = profile.experience + awards.experience;
       await tx
         .update(profiles)
-        .set({ experience: total, fame: profile.fame + fame, level: 1 + Math.floor(total / 200) })
+        .set({
+          experience: total,
+          level: levelFor(total),
+          pendingAward: {
+            kind: "victory",
+            tributeId: tribute.id,
+            tributeName: tribute.name,
+            district: tribute.district,
+            gamesNumber: game?.gamesNumber ?? 74,
+            experience: awards.experience,
+            fame: awards.fame,
+            kills: result.kills,
+          },
+        })
         .where(eq(profiles.userId, userId));
-      rewards = { won: true, experience, fame, accountReset: false };
-    } else {
-      await tx.update(profiles).set({ experience: 0, fame: 0, level: 1 }).where(eq(profiles.userId, userId));
-      rewards = { won: false, experience: 0, fame: 0, accountReset: profile.experience > 0 || profile.fame > 0 };
+      return { ok: true as const, rewards: { won: true, ...awards, accountReset: false, victorFell: false } };
     }
-    return { ok: true as const, rewards };
+    if (returningVictor) return { ok: true as const, rewards: { won: false, experience: 0, fame: 0, accountReset: false, victorFell: true } };
+    await tx.update(profiles).set({ experience: 0, level: 1 }).where(eq(profiles.userId, userId));
+    return { ok: true as const, rewards: { won: false, experience: 0, fame: 0, accountReset: profile.experience > 0, victorFell: false } };
   });
 }
 

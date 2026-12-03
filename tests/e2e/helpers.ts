@@ -22,9 +22,23 @@ export async function signIn(page: Page, email: string) {
   await expect(page).toHaveURL(/\/play$/);
 }
 
+/** From the main screen, takes the free roll for a new tribute and lands on the district declaration. */
+export async function freeRoll(page: Page) {
+  await expect(page.getByTestId("main-screen")).toBeVisible();
+  await page.getByRole("button", { name: "Free roll (District 10–12)" }).click();
+  await expect(page).toHaveURL(/\/play\/run$/);
+  await expect(phase(page)).toHaveAttribute("data-phase", "district");
+}
+
 /** Plays a fresh account through every pre-Games step as quickly as possible. */
-export async function playToArena(page: Page, tributeName = "Wren Ashby", opts: { beforeRise?: "fast-games" | "inspect-switch" } = {}) {
+export async function playToArena(
+  page: Page,
+  tributeName = "Wren Ashby",
+  opts: { beforeRise?: "fast-games" | "inspect-switch"; signUp?: boolean } = {},
+) {
+  if (opts.signUp === false) return playRunToArena(page, tributeName, opts);
   await signUp(page, `fast-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.test`);
+  await freeRoll(page);
   await expect(page.getByTestId("district-number")).toHaveAttribute("data-revealed", "true", { timeout: 10_000 });
   await page.getByRole("button", { name: "Create your tribute" }).click();
   await page.getByLabel("Tribute name").fill(tributeName);
@@ -35,6 +49,20 @@ export async function playToArena(page: Page, tributeName = "Wren Ashby", opts: 
   await page.getByRole("button", { name: "Continue to the Reaping" }).click();
   await page.getByRole("button", { name: "Skip scene" }).click();
   await page.getByRole("button", { name: "Board the train to the Capitol" }).click();
+  await playRunToArena(page, tributeName, opts);
+}
+
+/** From the Training Center to the arena. A returning victor first passes the Reaping (`fromReaping`). */
+export async function playRunToArena(
+  page: Page,
+  _tributeName: string,
+  opts: { beforeRise?: "fast-games" | "inspect-switch"; fromReaping?: boolean } = {},
+) {
+  if (opts.fromReaping) {
+    await expect(phase(page)).toHaveAttribute("data-phase", "reaping");
+    await page.getByRole("button", { name: "Skip scene" }).click();
+    await page.getByRole("button", { name: "Board the train to the Capitol" }).click();
+  }
   await expect(phase(page)).toHaveAttribute("data-phase", "training");
   await page.getByRole("button", { name: /Finish training/ }).click();
   await continueThroughPrivateSession(page);
@@ -49,8 +77,8 @@ export async function playToArena(page: Page, tributeName = "Wren Ashby", opts: 
   await expect(phase(page)).toHaveAttribute("data-phase", "games");
   if (opts.beforeRise) {
     const toggle = page.getByRole("switch", { name: "Dev fast Games" });
-    await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await toggle.click();
+    await expect(toggle).toBeVisible();
+    if ((await toggle.getAttribute("aria-checked")) !== "true") await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     if (opts.beforeRise === "inspect-switch") {
       await page.reload();

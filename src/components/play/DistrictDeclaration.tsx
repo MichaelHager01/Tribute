@@ -22,6 +22,14 @@ export function DistrictDeclaration({
   const { run, error, pending } = usePhaseAction();
 
   useEffect(() => {
+    // A district bought with experience isn't rolled, so there's nothing to spin.
+    if (!(STARTING_DISTRICTS as readonly number[]).includes(district)) {
+      const t = setTimeout(() => {
+        setShown(district);
+        setRevealed(true);
+      }, 400);
+      return () => clearTimeout(t);
+    }
     let i = 0;
     const spin = setInterval(() => {
       i++;

@@ -101,6 +101,10 @@ export type ArenaState = {
   safeRadius: number;
   /** Dev-only: computer tributes stay passive and fall one per second, to test the victory path. */
   fast?: boolean;
+  /** Mentor Games: the mentee is spared by fast Games, like the player would be. */
+  spareId?: string;
+  /** Mentor advice per tribute ("hide", "hunt", "water", "avoid_cornucopia"). */
+  directives?: Record<string, "hide" | "hunt" | "water" | "avoid_cornucopia">;
 };
 
 export type PlayerInput = {
