@@ -12,8 +12,10 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { Appearance } from "@/content/appearance";
 import { users } from "./auth";
 
 const timestamps = {
@@ -27,6 +29,7 @@ const timestamps = {
 export const tributeStatus = pgEnum("tribute_status", ["in_progress", "fallen", "victor"]);
 
 export const tributePhase = pgEnum("tribute_phase", [
+  "district",
   "reaping",
   "creation",
   "backstory",
@@ -50,15 +53,7 @@ export const interviewAngle = pgEnum("interview_angle", [
 
 export const mentorshipOutcome = pgEnum("mentorship_outcome", ["pending", "won", "lost"]);
 
-export type TributeAppearance = {
-  skinTone?: string;
-  hairStyle?: string;
-  hairColor?: string;
-  eyeColor?: string;
-  build?: "slight" | "average" | "sturdy";
-  outfit?: string;
-  token?: string;
-};
+export type TributeAppearance = Partial<Appearance>;
 
 export const profiles = pgTable(
   "profiles",
@@ -99,7 +94,9 @@ export const tributes = pgTable(
     traits: jsonb("traits").$type<string[]>().notNull().default([]),
     skills: jsonb("skills").$type<Record<string, number>>().notNull().default({}),
     status: tributeStatus("status").notNull().default("in_progress"),
-    currentPhase: tributePhase("current_phase").notNull().default("reaping"),
+    currentPhase: tributePhase("current_phase").notNull().default("district"),
+    /** Seed for this tribute's server-side rolls (district, starting skills). */
+    creationSeed: integer("creation_seed").notNull().default(0),
     /**
      * The Games this tribute is currently preparing for or fighting in. Victors can re-enter
      * later Games, so a tribute has many Games over time; this points at the active one.
@@ -111,6 +108,7 @@ export const tributes = pgTable(
   },
   (t) => [
     index("tributes_user_id_idx").on(t.userId),
+    uniqueIndex("tributes_one_in_progress_per_user").on(t.userId).where(sql`${t.status} = 'in_progress'`),
     check("tributes_district_check", sql`${t.district} between 1 and 12`),
     check("tributes_age_check", sql`${t.age} between 12 and 18`),
   ],

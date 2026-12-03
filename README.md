@@ -1,105 +1,87 @@
 # Tribute
 
-A private, non-commercial Hunger Games fan game for the owner and invited friends. Next.js (App Router) for
-menus and accounts, Phaser 3 for the top-down arena, Postgres via Drizzle, and Better Auth with invite-only
-sign-up.
+This is a browser game based on the series, "The Hunger Games". In this game, the user is reaped as a tribute from their district, customizes them, trains in the Training Center, is interviewed by Caesar Flickerman, and then fights to survive in a top-down 2D arena picked at random from 20 Hunger Games arenas. I am building it using Next.js, TypeScript, Phaser, and Postgres as a private, invite-only fan project for my friends and me.
 
-This is **Milestone 1 (project setup)**: login with invite codes, a placeholder Phaser arena driven by a pure,
-seeded simulation, the full first-version database schema, and a mock AI provider. The game needs no AI API key.
+# Pre-Games Flow
 
-## Prerequisites
+After logging in, a new player goes through the same steps a tribute does in the books, and the game saves their tribute and progress after each one, so leaving and coming back picks up right where they left off.
 
-- Node.js 22 or newer
-- pnpm 10 (`corepack enable` gives you the version pinned in `package.json`)
-- Docker with Docker Compose (for local Postgres)
+1. **District declaration:** the Capitol assigns the tribute to District 10, 11, or 12 at random.
+2. **Tribute creation:** a body-style creator with a large live preview in 16-bit pixel art. The player picks body type, build, height, face, eyes, hair, skin, and reaping clothes, and gives the tribute an original name, age, and gender. This screen also shows the tribute's district and the starting skills they rolled.
+3. **The Reaping:** a short cutscene in the district square. The escort draws the name from the reaping ball, and the customized tribute walks up the aisle to the stage between two Peacekeepers.
+4. **The Training Center:** the underground gym, with stations and trainers around the floor, the other 23 tributes training in matching uniforms, and the Gamemakers watching from their balcony above a banquet table.
 
-## Local setup
+# Starting Skills
 
-Run these from the repository root:
+Every tribute starts with a few skills based on their home district, so a District 4 tribute leans toward swimming, knots, and the trident, while a District 11 tribute leans toward climbing and edible plants. The roll happens on the server, so two tributes from the same district can start differently, but nobody can reroll by refreshing the page. The computer-controlled tributes use the same rule.
+
+```ts
+export function rollStartingSkills(district: number, seed: number): SkillLevels {
+  const rng = new Rng(seed);
+  const profile = getDistrict(district);
+  let pool = Object.entries(profile.skillProfile) as [SkillId, number][];
+  const skillCount = rng.int(2, 3);
+  ...
+  return clampStartingSkills(skills, profile.career);
+}
+```
+
+The function above picks two or three skills from the district's weighted list, gives one of them a 40% chance to start at level 2, and gives Career districts one extra combat level. Then `clampStartingSkills` caps the result at level 2 per skill and 4 levels total (5 for Careers), so starting skills always stay small compared to what training can give, which goes up to level 5.
+
+# Originality
+
+Any tribute a player creates has to be an original character. The name check normalizes the name (accents, repeated letters, and number swaps like "K4tniss"), then compares it against a list of canon names with fuzzy matching, so near-copies like "Katnis" are rejected too.
+
+# Running It Locally
+
+The game runs on a local development server only. You will need Node.js 22 or newer, pnpm 10, and Docker. From the repository folder:
 
 ```bash
-# 1. Install dependencies
 pnpm install
-
-# 2. Create your local env file, then put a random secret in BETTER_AUTH_SECRET
 cp .env.example .env.local
-openssl rand -base64 32   # paste the output into BETTER_AUTH_SECRET in .env.local
-
-# 3. Start Postgres (host port 5433), apply migrations, and load the invite codes from INVITE_CODES
-pnpm db:setup             # same as: pnpm db:up && pnpm db:migrate && pnpm db:seed
-
-# 4. Start the dev server
-pnpm dev
+openssl rand -base64 32      # paste the output into BETTER_AUTH_SECRET in .env.local
+pnpm db:setup                # starts Postgres on port 5433, runs the migrations, and loads the invite codes
+pnpm dev                     # http://localhost:4317
 ```
 
-Open <http://localhost:4317>, choose **Join with an invite**, and use the invite code `PANEM-74` (the default in
-`.env.example`, good for 50 sign-ups). After signing up you land on `/play`, which shows the Phaser canvas. Move
-the gold tribute with WASD or the arrow keys.
+Open http://localhost:4317, choose **Join with an invite**, and use the invite code `PANEM-74`. Sign-up only works with a valid invite code. The codes come from `INVITE_CODES` in `.env.local` (for example `PANEM-74:50,MOCKINGJAY:5`, where the number is how many sign-ups a code allows), and `pnpm db:seed` reloads them after a change. To stop Postgres, run `pnpm db:down`.
 
-To stop Postgres: `pnpm db:down` (data is kept in the `tribute-db-data` Docker volume).
+The game does not need an AI API key. Every AI feature goes through one provider interface, and with no key set it uses a rule-based mock provider.
 
-## Invite codes
-
-Sign-up only works with a valid invite code. Codes live in the `invite_codes` table and are loaded from
-`INVITE_CODES` in `.env.local`:
+# Testing
 
 ```bash
-INVITE_CODES=PANEM-74:50,MOCKINGJAY:5,ONE-OFF
+pnpm lint
+pnpm typecheck
+pnpm test        # Vitest unit tests
+pnpm test:e2e    # Playwright browser tests (needs pnpm db:setup first, and pnpm exec playwright install chromium the first time)
 ```
 
-Each entry is `CODE` or `CODE:N`, where `N` is how many sign-ups the code allows (default 1). Codes are
-case-insensitive. Re-run `pnpm db:seed` after changing them; it adds new codes and updates limits without
-resetting usage counts.
+The unit tests cover the seeded simulation, starting-skill rolls and their caps, the phase order, the name check, the computer-controlled roster, and the mock AI provider. The browser test signs up with an invite code and plays through the district declaration, tribute creation, the Reaping, and the Training Center, including signing out and back in to check that progress is saved.
 
-## Scripts
+# Project Layout
 
-| Command | What it does |
-|---|---|
-| `pnpm dev` | Dev server on <http://localhost:4317> |
-| `pnpm build` / `pnpm start` | Production build, then serve it on port 4317 |
-| `pnpm lint` | ESLint |
-| `pnpm typecheck` | TypeScript, no emit |
-| `pnpm test` | Vitest unit tests (`tests/unit`) |
-| `pnpm test:e2e` | Playwright smoke tests (`tests/e2e`); needs Postgres up and seeded (`pnpm db:setup`). Starts `pnpm dev` if it isn't already running |
-| `pnpm db:up` / `pnpm db:down` | Start or stop the Postgres container |
-| `pnpm db:generate` | Generate a new SQL migration from `src/db/schema` |
-| `pnpm db:migrate` | Apply migrations in `drizzle/` |
-| `pnpm db:seed` | Load invite codes from `INVITE_CODES` |
-| `pnpm db:studio` | Drizzle Studio for browsing the database |
+### _src/app_
+The Next.js pages and API routes: sign-up and sign-in, `/play` (which shows whichever phase the tribute is in), the Better Auth route, and a health check.
 
-First-time Playwright users also need the browser: `pnpm exec playwright install chromium`.
+### _src/components_
+The React screens for each phase, the sign-in forms, and the client-only component that loads Phaser.
 
-## Project layout
+### _src/game/sim_
+The game simulation, written in plain TypeScript with no Phaser code in it: a seeded random number generator, a fixed 20-updates-per-second loop, and the Training Center room. Keeping it separate from Phaser lets the same code run on a server later for multiplayer.
 
-```
-src/
-  app/            Next.js pages and API routes (auth, health; AI and save routes come later)
-  components/     React UI built on shadcn/ui (ui/), auth forms, and the client-only Phaser host
-  game/
-    sim/          Pure TypeScript simulation: seeded RNG, 20 Hz fixed-step loop, step function. No Phaser
-    scenes/       Phaser scenes (placeholder arena for now)
-    render/       Palette and drawing helpers
-    arenas/       Arena definition types (definitions and generator in later milestones)
-  content/        Static data: districts, background traits, canon-name blocklist
-  ai/             AI provider interface, zod schemas, mock provider, schema-checked fallback
-  db/             Drizzle schema, client, and seed script
-  lib/            Auth (Better Auth), session helper, invite codes
-drizzle/          Generated SQL migrations
-public/assets/    Sprites, tilesets, audio (empty for now)
-tests/            unit/ (Vitest) and e2e/ (Playwright)
-```
+### _src/game/rules_
+Game rules that run on the server: starting skills, phase order, name originality, tribute creation checks, and the roster of computer-controlled tributes.
 
-Game logic must stay in `src/game/sim` with no Phaser or browser imports, so the same code can run on a
-multiplayer server later. Phaser only draws the state and collects input.
+### _src/game/scenes_ and _src/game/render_
+The Phaser scenes (Reaping and Training Center) and the pixel-art renderer that draws each tribute from the same body, hair, and clothing parts in both the creator and the game.
 
-## AI
+### _src/content_
+Data files: districts and their skill profiles, skills, the 20 arenas, appearance options, escorts, traits, and the canon name list.
 
-All AI features go through the `AIProvider` interface in `src/ai`. With no API key (the default,
-`AI_PROVIDER=mock`), the rule-based mock provider is used. Any provider's output is validated with zod and falls
-back to the mock if invalid. Real OpenAI and Anthropic providers arrive in Milestone 4; setting a key before then
-still uses the mock.
+### _src/ai_ and _src/db_
+The AI provider interface with the mock provider, and the Drizzle database schema, queries, and seed script. The SQL migrations are in _drizzle_.
 
-## Licensing
+# Credits
 
-Fan project, not sold. The Hunger Games is the property of Suzanne Collins, Scholastic, and Lionsgate. Asset
-attributions are in [CREDITS.md](CREDITS.md).
+This is a fan project and is not sold. "The Hunger Games" belongs to Suzanne Collins, Scholastic, and Lionsgate. All pixel art in the game is original and drawn in code, and asset and font credits are in [CREDITS.md](CREDITS.md).

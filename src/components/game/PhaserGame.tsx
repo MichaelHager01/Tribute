@@ -1,10 +1,27 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import type { SceneName } from "@/game/createGame";
 
 /** Client-only host for Phaser. Phaser touches `window` on import, so it loads inside the effect. */
-export function PhaserGame({ seed = 74 }: { seed?: number }) {
+export function PhaserGame({
+  scene = "arena",
+  data = {},
+  onEvent,
+  className = "aspect-[4/3]",
+}: {
+  scene?: SceneName;
+  data?: object;
+  onEvent?: (event: string, payload?: unknown) => void;
+  className?: string;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const onEventRef = useRef(onEvent);
+  const dataRef = useRef(data);
+
+  useEffect(() => {
+    onEventRef.current = onEvent;
+  }, [onEvent]);
 
   useEffect(() => {
     let cancelled = false;
@@ -12,20 +29,25 @@ export function PhaserGame({ seed = 74 }: { seed?: number }) {
 
     import("@/game/createGame").then(({ createGame }) => {
       if (cancelled || !containerRef.current) return;
-      game = createGame(containerRef.current, seed);
+      game = createGame(containerRef.current, scene, dataRef.current, (event, payload) => {
+        // Exposed for tests and screenshots, which wait on dialogue instead of timers.
+        if (event === "dialogue-line" && containerRef.current) containerRef.current.dataset.lastLine = String(payload);
+        onEventRef.current?.(event, payload);
+      });
     });
 
     return () => {
       cancelled = true;
       game?.destroy(true);
     };
-  }, [seed]);
+  }, [scene]);
 
   return (
     <div
       ref={containerRef}
       data-testid="phaser-game"
-      className="aspect-[4/3] w-full overflow-hidden rounded-lg border-4 border-stone-800 bg-stone-950 shadow-xl"
+      data-scene={scene}
+      className={`w-full overflow-hidden rounded-lg border-4 border-stone-800 bg-stone-950 shadow-xl ${className}`}
     />
   );
 }
