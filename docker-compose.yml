@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: tribute-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tribute
+      POSTGRES_PASSWORD: tribute
+      POSTGRES_DB: tribute
+    ports:
+      - "5433:5432"
+    volumes:
+      - tribute-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tribute -d tribute"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  tribute-db-data:
