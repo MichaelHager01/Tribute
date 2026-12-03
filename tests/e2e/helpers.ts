@@ -47,15 +47,23 @@ export async function playToArena(page: Page, tributeName = "Wren Ashby") {
   }
   await page.getByRole("button", { name: "Enter the arena" }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "games");
+  await riseIntoArena(page);
 }
 
-/** The private Gamemaker session, once it exists in the flow. */
-export async function continueThroughPrivateSession(page: Page) {
-  const session = page.locator("[data-phase=private_session]");
-  if (!(await session.isVisible().catch(() => false))) {
-    await page.waitForTimeout(300);
-    if (!(await session.isVisible().catch(() => false))) return;
-  }
+/** The private Gamemaker session: show the best skill, watch the scores on TV, move on. */
+export async function continueThroughPrivateSession(page: Page, opts: { boldMove?: boolean } = {}) {
+  await expect(phase(page)).toHaveAttribute("data-phase", "private_session");
+  await page.getByTestId("private-session").locator("button[aria-pressed]").first().click();
+  if (opts.boldMove) await page.getByLabel(/Make a bold move/).check();
   await page.getByRole("button", { name: "Begin the session" }).click();
-  await page.getByRole("button", { name: "Continue to the interview" }).click({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Watch the scores on TV" }).click({ timeout: 20_000 });
+  await expect(page.getByTestId("score-broadcast").locator("li")).toHaveCount(24);
+  await expect(page.getByTestId("broadcast-you")).toBeVisible();
+  await page.getByRole("button", { name: "Continue to the interview" }).click();
+}
+
+/** The odds board on the morning of the Games. */
+export async function riseIntoArena(page: Page) {
+  await expect(page.getByTestId("odds-board")).toBeVisible();
+  await page.getByRole("button", { name: "Rise into the arena" }).click();
 }

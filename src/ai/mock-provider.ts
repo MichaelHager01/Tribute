@@ -52,6 +52,12 @@ function clampScore(n: number) {
   return Math.max(0, Math.min(10, Math.round(n)));
 }
 
+export function trainingScoreQuestion(name: string, score: number): string {
+  if (score >= 9) return `A training score of ${score}, ${name}! The whole Capitol wants to know: what did you show the Gamemakers?`;
+  if (score <= 4) return `A training score of ${score}. Some say that's a disguise, ${name}. Are you hiding something from us?`;
+  return `A training score of ${score}! Respectable. What will you do in the arena that the Gamemakers didn't see?`;
+}
+
 /** Rule-based provider used when no API key is set. Deterministic for the same input. */
 export class MockAIProvider implements AIProvider {
   readonly name = "mock";
@@ -75,7 +81,11 @@ export class MockAIProvider implements AIProvider {
     const asked = new Set(previous.map((p) => p.question));
     const rng = rngFor(tribute.name, tribute.district, previous.length);
     const vars = { name: tribute.name, district: tribute.district, score: tribute.trainingScore ?? "?" };
-    // Caesar works from the tribute's backstory first, then falls back to his stock questions.
+    // Caesar opens with the backstory, asks about the training score second, then returns to the backstory.
+    if (previous.length === 1 && tribute.trainingScore !== undefined) {
+      const scoreQuestion = trainingScoreQuestion(tribute.name, tribute.trainingScore);
+      if (!asked.has(scoreQuestion)) return { question: scoreQuestion };
+    }
     const personal = backstoryQuestions(tribute.name, tribute.district, tribute.backstory).filter((q) => !asked.has(q));
     if (personal.length > 0) return { question: personal[0] };
     const usable = CAESAR_QUESTIONS.filter((q) => tribute.trainingScore !== undefined || !q.includes("{score}")).map(

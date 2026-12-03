@@ -5,12 +5,13 @@ import { canAdvance, CONTINUE_ONLY_PHASES, nextPhase, PHASE_ORDER } from "@/game
 
 describe("phase flow", () => {
   it("runs district → creation → backstory → reaping → training → interview → games", () => {
-    expect(PHASE_ORDER).toEqual(["district", "creation", "backstory", "reaping", "training", "interview", "games", "complete"]);
+    expect(PHASE_ORDER).toEqual(["district", "creation", "backstory", "reaping", "training", "private_session", "interview", "games", "complete"]);
     expect(nextPhase("district")).toBe("creation");
     expect(nextPhase("creation")).toBe("backstory");
     expect(nextPhase("backstory")).toBe("reaping");
     expect(nextPhase("reaping")).toBe("training");
-    expect(nextPhase("training")).toBe("interview");
+    expect(nextPhase("training")).toBe("private_session");
+    expect(nextPhase("private_session")).toBe("interview");
     expect(nextPhase("interview")).toBe("games");
     expect(nextPhase("complete")).toBeNull();
   });
@@ -23,7 +24,7 @@ describe("phase flow", () => {
   });
 
   it("requires the creator form to leave the creation phase", () => {
-    expect(CONTINUE_ONLY_PHASES).toEqual(["district", "backstory", "reaping", "training", "interview"]);
+    expect(CONTINUE_ONLY_PHASES).toEqual(["district", "backstory", "reaping", "training", "private_session", "interview"]);
     expect(CONTINUE_ONLY_PHASES).not.toContain("creation");
   });
 });

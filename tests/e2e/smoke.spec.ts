@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { continueThroughPrivateSession } from "./helpers";
+import { continueThroughPrivateSession, riseIntoArena } from "./helpers";
 
 // Needs Postgres running, migrations applied, and the INVITE_CODES seeded (`pnpm db:setup`).
 const INVITE_CODE = process.env.E2E_INVITE_CODE ?? "PANEM-74";
@@ -135,11 +135,12 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await page.getByRole("tab", { name: "Tributes" }).click();
   await expect(page.getByText(/Allies [12]\/2/)).toBeVisible();
 
-  // 6. Finish training and face Caesar, whose questions come from the backstory.
+  // 6. Private session with a bold move, the TV broadcast of all 24 scores, then Caesar, whose
+  // questions come from the backstory and the training score.
   await page.getByRole("button", { name: /Finish training/ }).click();
-  await continueThroughPrivateSession(page);
+  await continueThroughPrivateSession(page, { boldMove: true });
   await expect(phase(page)).toHaveAttribute("data-phase", "interview");
-  const expectedDetails = ["little brother", "fishing hook", "the river"];
+  const expectedDetails = ["little brother", "training score", "fishing hook"];
   const stage = page.getByTestId("interview-stage");
   await expect(stage).toHaveAttribute("data-camera", "behind-tribute");
   await expect(stage).toHaveAttribute("data-mood", "waiting");
@@ -157,6 +158,9 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await expect(page.getByTestId("capitol-feed").locator("li").first()).toBeVisible();
   await page.getByRole("button", { name: "Enter the arena" }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "games");
+  await expect(page.getByTestId("odds-board").locator("li")).toHaveCount(24);
+  await expect(page.getByTestId("odds-you")).toContainText("Wren Ashby");
+  await riseIntoArena(page);
 
   // 7. The 74th arena: the map preview (overview, then the move-in to the plate, skippable), which
   // holds the sim still, then the launch countdown, then stepping off the plate early sets off the mines.

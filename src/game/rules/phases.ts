@@ -1,8 +1,15 @@
-/**
- * Order of a tribute's run (project-context "Pre-Games flow"). The private Gamemaker session
- * (milestone 3) slots in between training and the interview.
- */
-export const PHASE_ORDER = ["district", "creation", "backstory", "reaping", "training", "interview", "games", "complete"] as const;
+/** Order of a tribute's run (project-context "Pre-Games flow"). */
+export const PHASE_ORDER = [
+  "district",
+  "creation",
+  "backstory",
+  "reaping",
+  "training",
+  "private_session",
+  "interview",
+  "games",
+  "complete",
+] as const;
 
 export type Phase = (typeof PHASE_ORDER)[number];
 
@@ -24,4 +31,4 @@ export function canAdvance(from: Phase, to: Phase): boolean {
 }
 
 /** Phases a player finishes with a plain "continue"; the server checks any extra conditions. */
-export const CONTINUE_ONLY_PHASES: readonly Phase[] = ["district", "backstory", "reaping", "training", "interview"];
+export const CONTINUE_ONLY_PHASES: readonly Phase[] = ["district", "backstory", "reaping", "training", "private_session", "interview"];

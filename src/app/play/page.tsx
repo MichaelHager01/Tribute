@@ -5,7 +5,9 @@ import { SignOutButton } from "@/components/auth/SignOutButton";
 import { DistrictDeclaration } from "@/components/play/DistrictDeclaration";
 import { ArenaGame } from "@/components/play/ArenaGame";
 import { BackstoryEditor } from "@/components/play/BackstoryEditor";
+import { GamesPhase } from "@/components/play/GamesPhase";
 import { InterviewStage } from "@/components/play/InterviewStage";
+import { PrivateSession } from "@/components/play/PrivateSession";
 import { ReapingCutscene } from "@/components/play/ReapingCutscene";
 import { TrainingCenter } from "@/components/play/TrainingCenter";
 import { TributeCreator } from "@/components/play/TributeCreator";
@@ -13,7 +15,16 @@ import { appearanceSchema, type Gender } from "@/content/appearance";
 import { ordinal } from "@/content/arenas";
 import { getDistrict } from "@/content/districts";
 import { escortFor } from "@/content/escorts";
-import { getOrCreateInterview, getTrainingState, startGames } from "@/db/queries/run";
+import {
+  getOrCreateInterview,
+  getSessionResult,
+  getTrainingState,
+  startGames,
+  startingPopularityFor,
+  trainingScoreFor,
+} from "@/db/queries/run";
+import { npcPopularity, oddsBoard } from "@/game/rules/odds";
+import { npcSession } from "@/game/rules/private-session";
 import { getOrCreateActiveTribute } from "@/db/queries/tributes";
 import { BACKSTORY_PHASES } from "@/game/rules/phases";
 import { allianceOfferers, scoutReport } from "@/game/rules/alliances";
@@ -99,6 +110,18 @@ async function CurrentPhase() {
       );
       break;
     }
+    case "private_session": {
+      const roster = generateRoster(gamesSeed, { district: district.number, gender });
+      screen = appearance.success && (
+        <PrivateSession
+          tribute={{ name: tribute.name, district: district.number, appearance: appearance.data }}
+          skills={tribute.skills}
+          initial={await getSessionResult(tribute)}
+          others={roster.map((r) => ({ id: r.id, name: r.name, district: r.district, appearance: r.appearance, score: npcSession(r, gamesSeed).score }))}
+        />
+      );
+      break;
+    }
     case "interview": {
       const interview = await getOrCreateInterview(tribute, await aiFor(user.id));
       screen = appearance.success && (
@@ -110,40 +133,58 @@ async function CurrentPhase() {
       const started = await startGames(tribute);
       const roster = generateRoster(started.seed, { district: district.number, gender });
       const { alliances } = await getTrainingState(tribute);
+      const myScore = (await trainingScoreFor(tribute)) ?? 1;
+      const odds = oddsBoard([
+        {
+          id: "player",
+          name: tribute.name,
+          district: district.number,
+          age: tribute.age,
+          trainingScore: myScore,
+          skills: tribute.skills,
+          popularity: (await startingPopularityFor(tribute)) ?? 0,
+        },
+        ...roster.map((r) => {
+          const score = npcSession(r, started.seed).score;
+          return { id: r.id, name: r.name, district: r.district, age: r.age, trainingScore: score, skills: r.trainedSkills, popularity: npcPopularity(r, score, started.seed) };
+        }),
+      ]).map((o) => ({ ...o, you: o.id === "player" }));
       screen = appearance.success && (
-        <ArenaGame
-          tributeName={tribute.name}
-          data={{
-            seed: started.seed,
-            gamesNumber: started.gamesNumber,
-            fast: process.env.NODE_ENV !== "production" && process.env.TRIBUTE_FAST_GAMES === "1",
-            entrants: [
-              {
-                id: "player",
-                name: tribute.name,
-                district: district.number,
-                isPlayer: true,
-                age: tribute.age,
-                build: appearance.data.build,
-                skills: tribute.skills,
-                traits: tribute.traits,
-                appearance: appearance.data,
-              },
-              ...roster.map((r) => ({
-                id: r.id,
-                name: r.name,
-                district: r.district,
-                isPlayer: false,
-                age: r.age,
-                build: r.appearance.build,
-                skills: r.trainedSkills,
-                personality: r.personality,
-                allied: alliances.allies.includes(r.id),
-                appearance: r.appearance,
-              })),
-            ],
-          }}
-        />
+        <GamesPhase odds={odds} gamesTitle={`The ${ordinal(started.gamesNumber)} Hunger Games`}>
+          <ArenaGame
+            tributeName={tribute.name}
+            data={{
+              seed: started.seed,
+              gamesNumber: started.gamesNumber,
+              fast: process.env.NODE_ENV !== "production" && process.env.TRIBUTE_FAST_GAMES === "1",
+              entrants: [
+                {
+                  id: "player",
+                  name: tribute.name,
+                  district: district.number,
+                  isPlayer: true,
+                  age: tribute.age,
+                  build: appearance.data.build,
+                  skills: tribute.skills,
+                  traits: tribute.traits,
+                  appearance: appearance.data,
+                },
+                ...roster.map((r) => ({
+                  id: r.id,
+                  name: r.name,
+                  district: r.district,
+                  isPlayer: false,
+                  age: r.age,
+                  build: r.appearance.build,
+                  skills: r.trainedSkills,
+                  personality: r.personality,
+                  allied: alliances.allies.includes(r.id),
+                  appearance: r.appearance,
+                })),
+              ],
+            }}
+          />
+        </GamesPhase>
       );
       break;
     }

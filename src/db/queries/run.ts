@@ -5,8 +5,10 @@ import type { AIProvider } from "@/ai/types";
 import type { SkillId } from "@/content/skills";
 import { db } from "@/db";
 import { ARENAS, DEFAULT_ARENA } from "@/content/arenas";
+import { getDistrict } from "@/content/districts";
 import { games, gamesResults, interviews, profiles, tributes, training } from "@/db/schema";
 import { capScores, dominantAngle, INTERVIEW_QUESTIONS, startingPopularity } from "@/game/rules/interview";
+import { BOLD_MOVE_FAME, sessionNarration, sessionSeed, trainingScore } from "@/game/rules/private-session";
 import { trainSkill, TRAINING_HOURS, hoursSpent } from "@/game/rules/training";
 import type { Gender } from "@/content/appearance";
 import { type AllianceState, EMPTY_ALLIANCES } from "@/game/rules/alliances";
@@ -158,8 +160,71 @@ function toState(row: typeof interviews.$inferSelect): InterviewState {
   };
 }
 
-function tributeContext(t: typeof tributes.$inferSelect) {
-  return { name: t.name, district: t.district, age: t.age, backstory: t.backstory };
+function tributeContext(t: typeof tributes.$inferSelect, trainingScore?: number | null) {
+  return { name: t.name, district: t.district, age: t.age, backstory: t.backstory, trainingScore: trainingScore ?? undefined };
+}
+
+async function savedTrainingScore(tx: Tx | typeof db, tributeId: string, gamesId: string): Promise<number | null> {
+  const [row] = await tx
+    .select({ score: training.trainingScore })
+    .from(training)
+    .where(and(eq(training.tributeId, tributeId), eq(training.gamesId, gamesId)));
+  return row?.score ?? null;
+}
+
+// --- Private Gamemaker session ---------------------------------------------------------------
+
+export type SessionResult = { score: number; demonstrated: string[]; boldMove: boolean; narration: string[] };
+
+export async function getSessionResult(tribute: ActiveTribute): Promise<SessionResult | null> {
+  if (!tribute.currentGamesId) return null;
+  const [row] = await db
+    .select()
+    .from(training)
+    .where(and(eq(training.tributeId, tribute.id), eq(training.gamesId, tribute.currentGamesId)));
+  if (!row || row.trainingScore === null) return null;
+  const input = {
+    skills: tribute.skills,
+    build: (tribute.appearance.build ?? "average") as "slight" | "average" | "sturdy",
+    traits: tribute.traits,
+    demonstrated: row.privateSessionChoices.skills,
+    boldMove: row.privateSessionChoices.boldMove,
+    career: getDistrict(tribute.district).career,
+  };
+  return { score: row.trainingScore, demonstrated: input.demonstrated, boldMove: input.boldMove, narration: sessionNarration(input, row.trainingScore) };
+}
+
+/** Runs the private session once; the score is computed and stored server-side. */
+export async function runPrivateSession(
+  userId: string,
+  demonstrated: string[],
+  boldMove: boolean,
+): Promise<{ ok: true; result: SessionResult } | { ok: false; error: string }> {
+  return db.transaction(async (tx) => {
+    const tribute = await lockActive(tx, userId);
+    if (!tribute || tribute.currentPhase !== "private_session" || !tribute.currentGamesId) return { ok: false as const, error: "The session is over." };
+    const where = and(eq(training.tributeId, tribute.id), eq(training.gamesId, tribute.currentGamesId));
+    const [row] = await tx.select().from(training).where(where);
+    if (row?.trainingScore != null) return { ok: false as const, error: "You've already had your session." };
+    const [game] = await tx.select({ seed: games.seed }).from(games).where(eq(games.id, tribute.currentGamesId));
+    const input = {
+      skills: tribute.skills,
+      build: (tribute.appearance.build ?? "average") as "slight" | "average" | "sturdy",
+      traits: tribute.traits,
+      demonstrated,
+      boldMove,
+      career: getDistrict(tribute.district).career,
+    };
+    const score = trainingScore(input, sessionSeed(game.seed, tribute.id));
+    const values = { privateSessionChoices: { skills: demonstrated, boldMove }, trainingScore: score };
+    await tx
+      .insert(training)
+      .values({ tributeId: tribute.id, gamesId: tribute.currentGamesId, ...values })
+      .onConflictDoUpdate({ target: [training.tributeId, training.gamesId], set: values });
+    // A bold move wins the crowd's attention either way (plan 4.6).
+    if (boldMove) await tx.update(profiles).set({ fame: sql`${profiles.fame} + ${BOLD_MOVE_FAME}` }).where(eq(profiles.userId, userId));
+    return { ok: true as const, result: { score, demonstrated, boldMove, narration: sessionNarration(input, score) } };
+  });
 }
 
 /** Returns the interview for the current Games, creating it with Caesar's first question. */
@@ -168,7 +233,8 @@ export async function getOrCreateInterview(tribute: ActiveTribute, ai: AIProvide
   const where = and(eq(interviews.tributeId, tribute.id), eq(interviews.gamesId, tribute.currentGamesId));
   const [existing] = await db.select().from(interviews).where(where);
   if (existing) return toState(existing);
-  const { question } = await ai.nextInterviewQuestion({ tribute: tributeContext(tribute), previous: [] });
+  const score = await savedTrainingScore(db, tribute.id, tribute.currentGamesId);
+  const { question } = await ai.nextInterviewQuestion({ tribute: tributeContext(tribute, score), previous: [] });
   await db.insert(interviews).values({ tributeId: tribute.id, gamesId: tribute.currentGamesId, questions: [question] }).onConflictDoNothing();
   const [row] = await db.select().from(interviews).where(where);
   return toState(row);
@@ -190,7 +256,8 @@ export async function answerInterview(
       return { ok: false as const, error: "Caesar isn't waiting on an answer." };
     }
     const question = row.questions[row.answers.length];
-    const context = tributeContext(tribute);
+    const score = await savedTrainingScore(tx, tribute.id, tribute.currentGamesId);
+    const context = tributeContext(tribute, score);
     const result = await ai.scoreInterviewAnswer({ tribute: context, turn: { question, answer } });
     const scores = capScores(result.scores);
     const answers = [...row.answers, answer];
@@ -203,7 +270,7 @@ export async function answerInterview(
       const previous = answers.map((a, i) => ({ question: questions[i], answer: a }));
       questions.push((await ai.nextInterviewQuestion({ tribute: context, previous })).question);
     } else {
-      popularity = startingPopularity({ scores: aiScores, age: tribute.age, traits: tribute.traits });
+      popularity = startingPopularity({ scores: aiScores, age: tribute.age, trainingScore: score, traits: tribute.traits });
       angle = dominantAngle(crowdReactions.map((r) => r.angle as InterviewAngle));
     }
     const [updated] = await tx
@@ -290,4 +357,17 @@ export async function finishGamesForUser(
     }
     return { ok: true as const, rewards };
   });
+}
+
+export async function trainingScoreFor(tribute: ActiveTribute): Promise<number | null> {
+  return tribute.currentGamesId ? savedTrainingScore(db, tribute.id, tribute.currentGamesId) : null;
+}
+
+export async function startingPopularityFor(tribute: ActiveTribute): Promise<number | null> {
+  if (!tribute.currentGamesId) return null;
+  const [row] = await db
+    .select({ p: interviews.startingPopularity })
+    .from(interviews)
+    .where(and(eq(interviews.tributeId, tribute.id), eq(interviews.gamesId, tribute.currentGamesId)));
+  return row?.p ?? null;
 }

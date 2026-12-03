@@ -87,7 +87,7 @@ export function trainNpc(start: Partial<Record<SkillId, number>>, seed: number, 
     });
     if (affordable.length === 0) break;
     // Careers pour nearly everything into their best weapon; others spread out a little more.
-    const pick = rng.chance(career ? 0.9 : 0.65) ? affordable[0] : rng.pick(affordable);
+    const pick = rng.chance(career ? 0.9 : 0.4) ? affordable[0] : rng.pick(affordable);
     const result = trainSkill(skills, hours, pick);
     if (!result.ok) break;
     skills = result.skills;

@@ -6,6 +6,9 @@ import { backstoryTraitsSchema } from "@/ai/schemas";
 import { clampTraits } from "@/content/traits";
 import { z } from "zod";
 import {
+  runPrivateSession,
+  trainingScoreFor,
+  type SessionResult,
   changeTrainingSocial,
   answerInterview,
   finishGamesForUser,
@@ -23,6 +26,7 @@ import { validateCreation } from "@/game/rules/creation";
 import { BACKSTORY_PHASES, CONTINUE_ONLY_PHASES, isPhase, nextPhase } from "@/game/rules/phases";
 import { acceptsProposal, allianceOfferers, MAX_ALLIES, scoutReport, type AllianceState, type ScoutReport } from "@/game/rules/alliances";
 import { STATION_SKILL } from "@/game/rules/training";
+import { validDemonstration } from "@/game/rules/private-session";
 import type { TrainingStationId } from "@/game/sim/training-room";
 
 export type ActionResult = { ok: true } | { ok: false; error: string };
@@ -42,6 +46,10 @@ export async function continuePhase(from: string): Promise<ActionResult> {
   if (from === "interview") {
     const tribute = await getActiveTribute(user.id);
     if (!tribute || !(await interviewComplete(tribute))) return { ok: false, error: "Finish the interview first." };
+  }
+  if (from === "private_session") {
+    const tribute = await getActiveTribute(user.id);
+    if (!tribute || (await trainingScoreFor(tribute)) === null) return { ok: false, error: "The Gamemakers are still waiting for you." };
   }
   if (from === "backstory") {
     const tribute = await getActiveTribute(user.id);
@@ -161,4 +169,11 @@ export async function proposeAlliance(id: string): Promise<SocialResult<{ allied
     const next = { ...alliances, proposed: [...alliances.proposed, id], allies: allied ? [...alliances.allies, id] : alliances.allies };
     return { ok: true, alliances: next, result: { allied, name: target.name } };
   });
+}
+
+export async function demonstrateForGamemakers(skills: unknown, boldMove: unknown): Promise<{ ok: true; result: SessionResult } | { ok: false; error: string }> {
+  const user = await sessionUser();
+  if (!user) return SIGNED_OUT;
+  if (!validDemonstration(skills)) return { ok: false, error: "Pick one or two skills to show." };
+  return runPrivateSession(user.id, skills, boldMove === true);
 }
