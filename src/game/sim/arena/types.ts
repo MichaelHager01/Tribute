@@ -24,6 +24,19 @@ export const MELEE: Record<MeleeWeapon, { damage: number; reach: number; cooldow
   axe: { damage: 22, reach: 1.15, cooldown: 18, skill: "axe", rank: 4 },
 };
 
+/** Running (hold Shift): faster, drains stamina, and a running tribute can't attack. */
+export const RUN_SPEED = 1.6;
+/** Stamina per tick while running (12/s): about 8 seconds from full. */
+export const RUN_STAMINA_DRAIN = 0.6;
+/** Stamina per tick when not running (5/s): about 20 seconds to refill. */
+export const STAMINA_REGEN = 0.25;
+/** Stamina needed to start running again after running dry. */
+export const RUN_MIN_STAMINA = 15;
+/** Computer tributes take 0.5–1.5 s to react to the gong, like real tributes stepping off their plates. */
+export const GONG_REACTION_TICKS = [10, 30] as const;
+/** How long a tribute holds a grudge against whoever last hit them. */
+export const RETALIATE_TICKS = 8 * 20;
+
 export const BOW = { damage: 24, speed: 0.75, ttl: 26, baseCooldown: 24, baseSpread: 0.26 } as const;
 
 export type Personality = "career" | "loner" | "survivalist" | "opportunist";
@@ -37,6 +50,8 @@ export type ArenaTribute = {
   pos: Vec2;
   /** Facing / aim angle in radians. */
   angle: number;
+  /** Direction of the last actual movement (the player's aim can point elsewhere). */
+  heading: number;
   moving: boolean;
   sprinting: boolean;
   hp: number;
@@ -71,6 +86,9 @@ export type ArenaTribute = {
     path: Vec2[];
     targetId?: string;
     repathIn: number;
+    /** Who last hit this tribute, and when (for retaliation). */
+    attackedBy?: string;
+    attackedAt?: number;
   };
 };
 

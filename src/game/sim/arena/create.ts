@@ -3,7 +3,7 @@ import { getTrait } from "@/content/traits";
 import { Rng } from "../rng";
 import type { Vec2 } from "../state";
 import { type ArenaMap, walkableAt } from "./map";
-import { type ArenaItem, type ArenaState, type ArenaTribute, type ItemKind, type Personality } from "./types";
+import { type ArenaItem, type ArenaState, type ArenaTribute, GONG_REACTION_TICKS, type ItemKind, type Personality } from "./types";
 
 export type Entrant = {
   id: string;
@@ -47,9 +47,15 @@ function spot(map: ArenaMap, rng: Rng, center: Vec2, minR: number, maxR: number)
 
 export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], opts: { fast?: boolean } = {}): ArenaState {
   const rng = new Rng(seed);
+  // Shuffle launch plates so nobody, the player included, always stands beside the same tributes.
+  const plateOrder = map.plates.map((_, i) => i);
+  for (let i = plateOrder.length - 1; i > 0; i--) {
+    const j = rng.int(0, i);
+    [plateOrder[i], plateOrder[j]] = [plateOrder[j], plateOrder[i]];
+  }
   const tributes: ArenaTribute[] = entrants.map((e, i) => {
     const stats = arenaStats(e);
-    const plate = map.plates[i % map.plates.length];
+    const plate = map.plates[plateOrder[i % plateOrder.length] % map.plates.length];
     const rolled: Personality = CAREER_DISTRICTS.has(e.district) ? "career" : rng.pick(["loner", "survivalist", "opportunist"] as const);
     const personality = e.personality ?? rolled;
     return {
@@ -80,7 +86,8 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], op
       kills: 0,
       plateWarnings: 0,
       hurtTicks: 0,
-      ai: { personality, thinkIn: i % 8, path: [], repathIn: 0 },
+      heading: Math.atan2(map.center.y - plate.y, map.center.x - plate.x),
+      ai: { personality, thinkIn: rng.int(GONG_REACTION_TICKS[0], GONG_REACTION_TICKS[1]), path: [], repathIn: 0 },
       allied: !!e.allied,
     };
   });

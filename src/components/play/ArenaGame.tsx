@@ -112,7 +112,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
             {data.fast && <span className="font-pixel ml-3 rounded-sm bg-fuchsia-700 px-2 py-1 align-middle text-[8px] text-white">Dev fast Games</span>}
           </h1>
         </div>
-        <p className="text-xs text-muted-foreground">WASD move · Shift sprint · Click/Space attack · 1 melee · 2 bow · E pick up/drink · Q eat</p>
+        <p className="text-xs text-muted-foreground">WASD move · Hold Shift run (uses stamina, no attacking) · Click/Space attack · 1 melee · 2 bow · E pick up/drink · Q eat</p>
       </header>
 
       <div className="relative" data-testid="arena">

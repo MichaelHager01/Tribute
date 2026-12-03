@@ -16,6 +16,11 @@ import {
   DAYLIGHT_TICKS,
   MELEE,
   type PlayerInput,
+  RETALIATE_TICKS,
+  RUN_MIN_STAMINA,
+  RUN_SPEED,
+  RUN_STAMINA_DRAIN,
+  STAMINA_REGEN,
 } from "./types";
 
 const HUNGER_PER_TICK = 100 / (DAY_TICKS * 2.2);
@@ -66,11 +71,12 @@ function move(map: ArenaMap, t: ArenaTribute, dx: number, dy: number): boolean {
     t.pos.y += dy;
     moved = true;
   }
+  if (moved) t.heading = Math.atan2(dy, dx);
   return moved;
 }
 
 function speedOf(t: ArenaTribute): number {
-  return t.speed * (t.sprinting ? 1.6 : 1) * (t.hp < 30 ? 0.85 : 1);
+  return t.speed * (t.sprinting ? RUN_SPEED : 1) * (t.hp < 30 ? 0.85 : 1);
 }
 
 function damage(state: ArenaState, target: ArenaTribute, amount: number, attacker?: ArenaTribute) {
@@ -78,7 +84,11 @@ function damage(state: ArenaState, target: ArenaTribute, amount: number, attacke
   target.hp -= amount;
   target.hurtTicks = 6;
   state.events.push({ type: "hit", targetId: target.id, attackerId: attacker?.id, damage: Math.round(amount) });
-  if (attacker && !target.isPlayer) target.ai.targetId = attacker.id;
+  if (attacker && !target.isPlayer) {
+    target.ai.attackedBy = attacker.id;
+    target.ai.attackedAt = state.tick;
+    target.ai.targetId = attacker.id;
+  }
   if (target.hp <= 0) kill(state, target, attacker ? `Killed by ${attacker.name}, District ${attacker.district}` : "Wounds", attacker);
 }
 
@@ -137,10 +147,22 @@ function shoot(state: ArenaState, rng: Rng, t: ArenaTribute) {
   });
 }
 
-function attack(state: ArenaState, rng: Rng, t: ArenaTribute) {
-  if (t.cooldown > 0 || state.phase !== "running") return;
+/** Whether a tribute can (keep) running this tick: needs stamina, with a threshold to start again after running dry. */
+export function canRun(t: Pick<ArenaTribute, "stamina" | "sprinting">): boolean {
+  return t.sprinting ? t.stamina > 0 : t.stamina >= RUN_MIN_STAMINA;
+}
+
+function attack(state: ArenaState, rng: Rng, t: ArenaTribute): boolean {
+  // A running tribute can't attack (project-context "Running and the Bloodbath").
+  if (t.cooldown > 0 || state.phase !== "running" || t.sprinting) return false;
   if (t.equipped === "bow" && t.hasBow && t.arrows > 0) shoot(state, rng, t);
   else meleeAttack(state, rng, t);
+  return true;
+}
+
+/** True when a tribute is moving away from the Cornucopia: running from the Bloodbath. */
+function fleeingCenter(map: ArenaMap, t: ArenaTribute): boolean {
+  return t.moving && angleDiff(t.heading, angleTo(map.center, t.pos)) < 1.2;
 }
 
 function pickUp(state: ArenaState, t: ArenaTribute, item: ArenaItem): boolean {
@@ -239,12 +261,17 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   const enemies = state.tributes.filter(
     (o) => o !== t && o.alive && !allies(state, t, o) && canSee(map, t.pos, o.pos, vision),
   );
-  enemies.sort((a, b) => dist(t.pos, a.pos) - dist(t.pos, b.pos));
+  // Spread targets: someone already being hunted by others looks farther away than they are.
+  const hunters = (o: ArenaTribute) => state.tributes.filter((x) => x !== t && x.alive && !x.isPlayer && x.ai.targetId === o.id).length;
+  const score = (o: ArenaTribute) => dist(t.pos, o.pos) + hunters(o) * 3;
+  enemies.sort((a, b) => score(a) - score(b));
   const nearest = enemies[0];
   const armed = t.melee !== "none" || (t.hasBow && t.arrows > 0);
   const converge = state.tick > CONVERGE_TICK;
-  const retaliate = t.ai.targetId
-    ? state.tributes.find((o) => o.id === t.ai.targetId && o.alive && dist(t.pos, o.pos) < vision + 3 && !hiddenFrom(map, t.pos, o.pos))
+  // Only fight back against whoever actually hit this tribute, and only for a while.
+  const grudge = t.ai.attackedBy && state.tick - (t.ai.attackedAt ?? 0) < RETALIATE_TICKS ? t.ai.attackedBy : undefined;
+  const retaliate = grudge
+    ? state.tributes.find((o) => o.id === grudge && o.alive && dist(t.pos, o.pos) < vision + 3 && !hiddenFrom(map, t.pos, o.pos))
     : undefined;
 
   if (t.hunger < 55) eat(t);
@@ -260,10 +287,12 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
     personality === "career" ||
     converge ||
     (personality === "opportunist" && nearest && (nearest.hp < 50 || (armed && nearest.melee === "none")));
-  // During the bloodbath even Careers grab supplies first and only fight what's right next to them.
+  // During the Bloodbath even Careers grab weapons first: they only fight an armed-up rival right
+  // next to them who is staying to loot, never someone running away, and never bare-handed.
   const bloodbath = sinceStart < 50 * 20;
-  const closeEnough = !bloodbath || (nearest && dist(t.pos, nearest.pos) < 3);
-  const target = retaliate ?? (nearest && aggressive && closeEnough && (armed || converge || personality === "career") ? nearest : undefined);
+  const bloodbathPrey = (o: ArenaTribute) => armed && dist(t.pos, o.pos) < 2.5 && !fleeingCenter(map, o);
+  const willFight = nearest && aggressive && (armed || converge || personality === "career") && (!bloodbath || bloodbathPrey(nearest));
+  const target = retaliate ?? (willFight ? nearest : undefined);
   if (target) {
     t.ai.targetId = target.id;
     t.ai.goalKind = "hunt";
@@ -350,7 +379,8 @@ function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
       attack(state, rng, t);
       return;
     }
-    t.sprinting = d < 6 && t.stamina > 30;
+    // Chasers only put on a short burst when the target is close and they have stamina to spare.
+    t.sprinting = d < 4 && t.stamina > 50 && canRun(t);
     if (t.ai.path.length === 0 || d < 3) {
       t.moving = move(map, t, Math.cos(t.angle) * speedOf(t), Math.sin(t.angle) * speedOf(t));
       return;
@@ -379,7 +409,7 @@ function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
     return;
   }
   t.angle = angleTo(t.pos, next);
-  t.sprinting = t.ai.goalKind === "flee" && t.stamina > 20;
+  t.sprinting = t.ai.goalKind === "flee" && canRun(t);
   const step = Math.min(d, speedOf(t));
   t.moving = move(map, t, Math.cos(t.angle) * step, Math.sin(t.angle) * step);
   if (!t.moving) t.ai.path = [];
@@ -393,7 +423,7 @@ function drivePlayer(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute
   const mx = input.move?.x ?? 0;
   const my = input.move?.y ?? 0;
   const len = Math.hypot(mx, my);
-  t.sprinting = !!input.sprint && len > 0 && t.stamina > 5;
+  t.sprinting = !!input.sprint && len > 0 && canRun(t);
   if (len > 0) {
     const s = speedOf(t);
     const before = { ...t.pos };
@@ -409,7 +439,7 @@ function drivePlayer(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute
       }
     }
   } else t.moving = false;
-  if (input.attack) attack(state, rng, t);
+  if (input.attack && !attack(state, rng, t) && t.sprinting) state.events.push({ type: "message", text: "You can't attack while running." });
   if (input.eat && !eat(t)) state.events.push({ type: "message", text: t.food > 0 ? "You're not hungry." : "You have no food." });
   if (input.interact) {
     const item = nearestItem(state, t.pos, PICKUP_REACH);
@@ -481,7 +511,7 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
         if (cannon && cannon.type === "cannon") cannon.cause = t.causeOfDeath;
       }
     }
-    t.stamina = t.sprinting ? Math.max(0, t.stamina - 0.5) : Math.min(t.maxStamina, t.stamina + 0.3);
+    t.stamina = t.sprinting ? Math.max(0, t.stamina - RUN_STAMINA_DRAIN) : Math.min(t.maxStamina, t.stamina + STAMINA_REGEN);
   }
 
   // Arrows.

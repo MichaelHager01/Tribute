@@ -17,7 +17,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx src/db/seed.ts",
     "db:studio": "drizzle-kit studio",
-    "db:setup": "pnpm db:up && pnpm db:migrate && pnpm db:seed"
+    "db:setup": "pnpm db:up && pnpm db:migrate && pnpm db:seed",
+    "sim:bloodbath": "tsx scripts/bloodbath-harness.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
