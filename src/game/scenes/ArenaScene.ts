@@ -1,5 +1,6 @@
 import * as Phaser from "phaser";
 import type { Appearance } from "@/content/appearance";
+import { type ArenaPreviewPlan, arenaPreviewPlan, PREVIEW_TIMING, previewCameraAt } from "@/game/arenas/preview";
 import { animateCharacter, ensureCharacterTexture, facing } from "@/game/render/phaser-textures";
 import { shade } from "@/game/render/pixel-buffer";
 import type { Outfit } from "@/game/render/tribute-sprite";
@@ -35,7 +36,11 @@ export type ArenaSceneData = {
   entrants: ArenaEntrant[];
   /** Dev-only fast Games; ignored in production builds. */
   fast?: boolean;
+  /** Show the arena preview before the countdown (default true). */
+  preview?: boolean;
 };
+
+export type ArenaPreviewStage = "overview" | "move-in" | "done";
 
 export type ArenaHud = {
   phase: ArenaState["phase"];
@@ -60,6 +65,9 @@ export type ArenaHud = {
 };
 
 const T = 16;
+const PLAY_ZOOM = 2;
+/** On-canvas size of preview labels relative to their 8px font, whatever the camera zoom. */
+const LABEL_SCALE = 1;
 const ARENA_OUTFIT: Outfit = { shirt: "#2f3640", pants: "#23272e", trim: "#6b7d8f" };
 const hex = (c: string) => Number.parseInt(c.slice(1), 16);
 
@@ -78,6 +86,13 @@ export class ArenaScene extends Phaser.Scene {
   private swings: { x: number; y: number; angle: number; life: number }[] = [];
   private over = false;
   private hudTimer = 0;
+  private previewing = false;
+  private preview?: {
+    plan: ArenaPreviewPlan;
+    labels: { box: Phaser.GameObjects.Text; pin: Phaser.GameObjects.Text; world: { x: number; y: number } }[];
+    timers: Phaser.Time.TimerEvent[];
+    tweens: Phaser.Tweens.Tween[];
+  };
 
   constructor() {
     super("Arena");
@@ -100,8 +115,6 @@ export class ArenaScene extends Phaser.Scene {
 
     const cam = this.cameras.main;
     cam.setBounds(0, 0, this.map.width * T, this.map.height * T);
-    cam.setZoom(2);
-    cam.startFollow(this.sprites.get(this.player().id)!, true, 0.2, 0.2);
     cam.setRoundPixels(true);
     cam.fadeIn(600);
 
@@ -116,9 +129,97 @@ export class ArenaScene extends Phaser.Scene {
       if (p.leftButtonDown()) this.pending.attack = true;
     });
     this.input.mouse?.disableContextMenu();
+    for (const key of ["keydown-SPACE", "keydown-ENTER", "keydown-ESC"]) kb.on(key, () => this.skipPreview());
+    this.game.events.on("skip-preview", this.skipPreview, this);
+    this.events.once("shutdown", () => this.game.events.off("skip-preview", this.skipPreview, this));
 
     this.loop = new FixedStepLoop(() => this.tick());
+    if (data.preview === false) this.beginLaunch();
+    else this.startPreview();
     this.render();
+  }
+
+  /** The Gamemakers' view of the whole arena, then a dive to the player's plate. The sim is held still throughout. */
+  private startPreview() {
+    this.previewing = true;
+    const cam = this.cameras.main;
+    const plan = arenaPreviewPlan(this.map, this.player().pos, { width: this.scale.width, height: this.scale.height }, T, PLAY_ZOOM);
+    cam.setZoom(plan.overview.zoom).centerOn(plan.overview.center.x, plan.overview.center.y);
+    const font = this.d.fontFamily;
+    const label = (text: string, world: { x: number; y: number }, color: string, pinColor: string) => {
+      const box = this.add
+        .text(world.x, world.y, text, { fontFamily: font, fontSize: "8px", color, backgroundColor: "#1d1621", padding: { x: 4, y: 3 }, resolution: 4 })
+        .setOrigin(0.5, 1)
+        .setDepth(8000)
+        .setAlpha(0);
+      const pin = this.add.text(world.x, world.y, "▼", { fontFamily: font, fontSize: "8px", color: pinColor, resolution: 4 }).setOrigin(0.5, 1).setStroke("#1d1621", 3).setDepth(8000).setAlpha(0);
+      return { box, pin, world };
+    };
+    const labels = plan.landmarks.map((l) => label(l.label, l.world, "#f8f4e8", "#c9a54a"));
+    const you = label("YOUR PLATE", { x: plan.plate.center.x, y: plan.plate.center.y - 22 }, "#f2c94c", "#f2c94c");
+    this.preview = { plan, labels: [...labels, you], timers: [], tweens: [] };
+    const { timers, tweens } = this.preview;
+
+    labels.forEach((l, i) => timers.push(this.time.delayedCall(500 + i * PREVIEW_TIMING.labelStagger, () => tweens.push(this.tweens.add({ targets: [l.box, l.pin], alpha: 1, duration: 220 })))));
+    timers.push(this.time.delayedCall(500 + labels.length * PREVIEW_TIMING.labelStagger, () => tweens.push(this.tweens.add({ targets: [you.box, you.pin], alpha: 1, duration: 220 }))));
+    tweens.push(this.tweens.add({ targets: you.pin, alpha: { from: 1, to: 0.35 }, duration: 420, yoyo: true, repeat: -1, delay: 900 + labels.length * PREVIEW_TIMING.labelStagger }));
+    this.game.events.emit("arena-preview", { stage: "overview", landmarks: plan.landmarks.map((l) => l.label) });
+
+    timers.push(
+      this.time.delayedCall(PREVIEW_TIMING.overview, () => {
+        this.game.events.emit("arena-preview", { stage: "move-in" });
+        tweens.push(this.tweens.add({ targets: labels.flatMap((l) => [l.box, l.pin]), alpha: 0, duration: 500 }));
+        const progress = { t: 0 };
+        tweens.push(
+          this.tweens.add({
+            targets: progress,
+            t: 1,
+            duration: PREVIEW_TIMING.moveIn,
+            onUpdate: () => {
+              const at = previewCameraAt(plan, progress.t);
+              cam.setZoom(at.zoom).centerOn(at.center.x, at.center.y);
+            },
+            onComplete: () => {
+              cam.setZoom(plan.plate.zoom).centerOn(plan.plate.center.x, plan.plate.center.y);
+              timers.push(this.time.delayedCall(PREVIEW_TIMING.hold, () => this.beginLaunch()));
+            },
+          }),
+        );
+      }),
+    );
+  }
+
+  private skipPreview() {
+    if (this.previewing) this.beginLaunch();
+  }
+
+  private beginLaunch() {
+    if (this.preview) {
+      for (const t of this.preview.timers) t.remove();
+      for (const t of this.preview.tweens) t.stop();
+      for (const l of this.preview.labels) {
+        l.box.destroy();
+        l.pin.destroy();
+      }
+      this.preview = undefined;
+    }
+    this.previewing = false;
+    // Keys pressed to watch or skip the preview never reach the sim.
+    this.pending = {};
+    const cam = this.cameras.main;
+    const ps = this.sprites.get(this.player().id)!;
+    cam.setZoom(PLAY_ZOOM).centerOn(ps.x, ps.y);
+    cam.startFollow(ps, true, 0.2, 0.2);
+    this.game.events.emit("arena-preview", { stage: "done" });
+  }
+
+  private layoutPreviewLabels() {
+    if (!this.preview) return;
+    const s = LABEL_SCALE / this.cameras.main.zoom;
+    for (const l of this.preview.labels) {
+      l.pin.setScale(s).setPosition(l.world.x, l.world.y - 2 * s);
+      l.box.setScale(s).setPosition(l.world.x, l.world.y - 10 * s);
+    }
   }
 
   private player() {
@@ -195,7 +296,8 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number) {
-    this.loop.advance(delta);
+    if (this.previewing) this.layoutPreviewLabels();
+    else this.loop.advance(delta);
     this.render();
   }
 
@@ -214,7 +316,7 @@ export class ArenaScene extends Phaser.Scene {
     }
     const p = this.player();
     const ps = this.sprites.get(p.id)!;
-    this.marker.setPosition(ps.x, ps.y - 22).setVisible(p.alive);
+    this.marker.setPosition(ps.x, ps.y - 22).setVisible(p.alive && !this.previewing);
 
     // Items.
     const live = new Set(this.state.items.map((i) => i.id));

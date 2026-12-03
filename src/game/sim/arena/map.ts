@@ -13,6 +13,14 @@ export const Tile = {
 } as const;
 export type TileId = (typeof Tile)[keyof typeof Tile];
 
+/** A named place shown on the arena preview before the launch. */
+export type Landmark = {
+  id: string;
+  label: string;
+  /** Tile coordinates of the label's anchor. */
+  pos: Vec2;
+};
+
 export type ArenaMap = {
   id: string;
   width: number;
@@ -22,6 +30,7 @@ export type ArenaMap = {
   plates: Vec2[];
   /** Walkable tiles next to water, where tributes can drink. */
   shore: Vec2[];
+  landmarks: Landmark[];
 };
 
 export function tileAt(map: ArenaMap, x: number, y: number): TileId {
@@ -107,9 +116,11 @@ export function generate74thArena(seed = 74): ArenaMap {
   // Lake to the north-east and the stream running south from it.
   for (let y = 10; y < 36; y++) for (let x = 64; x < 92; x++) if (dist(x, y, { x: 78, y: 22 }, 11, 8) < 1) set(x, y, Tile.Water);
   let sx = 74;
+  let streamLabel: Vec2 = { x: sx + 1, y: 52 };
   for (let y = 29; y < height; y++) {
     sx += rng.int(-1, 1);
     sx = Math.max(66, Math.min(84, sx));
+    if (y === 52) streamLabel = { x: sx + 1, y: y + 0.5 };
     const crossing = y % 14 === 6;
     for (let w = 0; w < 2; w++) set(sx + w, y, crossing ? Tile.Grass : Tile.Water);
     if (crossing) for (let dy = -1; dy <= 1; dy++) for (let w = -5; w < 7; w++) if (get(sx + w, y + dy) !== Tile.Water || dy === 0) set(sx + w, y + dy, Tile.Grass);
@@ -147,7 +158,15 @@ export function generate74thArena(seed = 74): ArenaMap {
   }
   for (let i = 0; i < tiles.length; i++) if (!seen[i] && isWalkable(tiles[i] as TileId)) tiles[i] = tiles[i] === Tile.Cave ? Tile.Rock : Tile.Tree;
 
-  const map: ArenaMap = { id: "g74-forest", width, height, tiles, center, plates, shore: [] };
+  const landmarks: Landmark[] = [
+    { id: "cornucopia", label: "Cornucopia", pos: { x: center.x, y: center.y - 1 } },
+    { id: "forest", label: "Forest", pos: { x: 7.5, y: 40.5 } },
+    { id: "lake", label: "Lake", pos: { x: 78.5, y: 22.5 } },
+    { id: "stream", label: "Stream", pos: streamLabel },
+    { id: "grain-field", label: "Grain field", pos: { x: 20.5, y: 57.5 } },
+    { id: "cave", label: "Cave", pos: { x: 17.5, y: 12.5 } },
+  ];
+  const map: ArenaMap = { id: "g74-forest", width, height, tiles, center, plates, shore: [], landmarks };
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       if (!isWalkable(get(x, y) as TileId)) continue;

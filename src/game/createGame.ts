@@ -32,7 +32,7 @@ export function createGame(
     getComputedStyle(document.documentElement).getPropertyValue("--font-press-start").trim() || "monospace";
   game.scene.add(key, scene, true, { fontFamily, ...data });
   if (onEvent) {
-    for (const event of ["reaping-complete", "dialogue-line", "station", "hud", "hud-message", "games-over", "cannon"]) game.events.on(event, (payload?: unknown) => onEvent(event, payload));
+    for (const event of ["reaping-complete", "dialogue-line", "station", "hud", "hud-message", "games-over", "cannon", "arena-preview"]) game.events.on(event, (payload?: unknown) => onEvent(event, payload));
   }
   return game;
 }

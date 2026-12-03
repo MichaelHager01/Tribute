@@ -132,10 +132,18 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await page.getByRole("button", { name: "Enter the arena" }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "games");
 
-  // 7. The 74th arena: launch countdown, then stepping off the plate early sets off the mines.
+  // 7. The 74th arena: the map preview (overview, then the move-in to the plate, skippable), which
+  // holds the sim still, then the launch countdown, then stepping off the plate early sets off the mines.
   const arena = page.getByTestId("arena");
   await expect(arena.locator("canvas")).toBeVisible();
-  await expect(page.getByTestId("countdown")).toBeVisible({ timeout: 15_000 });
+  const preview = page.getByTestId("arena-preview");
+  await expect(preview).toHaveAttribute("data-stage", "overview", { timeout: 15_000 });
+  await expect(page.getByTestId("countdown")).toHaveCount(0);
+  await expect(preview).toHaveAttribute("data-stage", "move-in", { timeout: 10_000 });
+  await page.getByRole("button", { name: /Skip preview/ }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(page.getByTestId("countdown")).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByTestId("countdown").locator("p").first()).toHaveText(/^(10|9)$/);
   await expect(page.getByTestId("hud-alive")).toHaveText("24 left");
   await arena.locator("canvas").click();
   await page.keyboard.down("s");

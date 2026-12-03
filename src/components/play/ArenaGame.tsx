@@ -1,5 +1,6 @@
 "use client";
 
+import type * as Phaser from "phaser";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { finishGames } from "@/app/play/actions";
@@ -7,7 +8,7 @@ import { PhaserGame } from "@/components/game/PhaserGame";
 import { Button } from "@/components/ui/button";
 import { ordinal } from "@/content/arenas";
 import type { GamesRewards } from "@/db/queries/run";
-import type { ArenaHud, ArenaSceneData } from "@/game/scenes/ArenaScene";
+import type { ArenaHud, ArenaPreviewStage, ArenaSceneData } from "@/game/scenes/ArenaScene";
 import type { GamesResult } from "@/game/sim/arena";
 
 type Feed = { id: number; text: string; cannon?: boolean };
@@ -53,8 +54,11 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
   const [result, setResult] = useState<GamesResult | null>(null);
   const [rewards, setRewards] = useState<GamesRewards | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<ArenaPreviewStage | null>(null);
   const audio = useRef<AudioContext | null>(null);
   const feedId = useRef(0);
+  const game = useRef<Phaser.Game | null>(null);
+  const onReady = useCallback((g: Phaser.Game | null) => (game.current = g), []);
 
   useEffect(() => {
     const unlock = () => {
@@ -77,6 +81,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
 
   const onEvent = useCallback((event: string, payload?: unknown) => {
     if (event === "hud") setHud(payload as ArenaHud);
+    else if (event === "arena-preview") setPreview((payload as { stage: ArenaPreviewStage }).stage);
     else if (event === "hud-message") setMessage(String(payload));
     else if (event === "cannon") {
       const c = payload as { name: string; district: number; cause: string; isPlayer: boolean };
@@ -105,7 +110,25 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
       </header>
 
       <div className="relative" data-testid="arena">
-        <PhaserGame scene="arena" data={data} onEvent={onEvent} />
+        <PhaserGame scene="arena" data={data} onEvent={onEvent} onReady={onReady} />
+
+        {(preview === "overview" || preview === "move-in") && (
+          <div className="pointer-events-none absolute inset-0" data-testid="arena-preview" data-stage={preview}>
+            <div className="absolute inset-x-0 top-3 flex justify-center">
+              <p className="font-pixel rounded-sm border-2 border-[#c9a54a] bg-[#1d1621]/90 px-3 py-2 text-[9px] tracking-[0.2em] text-amber-200 uppercase">
+                {preview === "overview" ? "The arena" : "To your plate"}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="font-pixel pointer-events-auto absolute right-3 bottom-3 text-[9px]"
+              onClick={() => game.current?.events.emit("skip-preview")}
+            >
+              Skip preview (Space)
+            </Button>
+          </div>
+        )}
 
         {hud && (
           <>
