@@ -14,7 +14,7 @@ import {
 } from "@/game/sim/arena";
 
 const map = generate74thArena();
-const GRAIN = { x: 20.5, y: 57.5 };
+const GRAIN = map.landmarks.find((l) => l.id === "grain-field")!.pos;
 const OPEN = { x: 48.5, y: 46.5 };
 
 /** A District 2 Career with a sword, facing the player, and nothing else in the arena. */
@@ -74,8 +74,9 @@ describe("visibility rule", () => {
   });
 
   it("goes by tiles, not distance", () => {
-    expect(hiddenFrom(map, { x: 21.95, y: 57.5 }, { x: 20.05, y: 57.5 })).toBe(false);
-    expect(hiddenFrom(map, { x: 22.05, y: 57.5 }, { x: 20.95, y: 57.5 })).toBe(true);
+    const gx = Math.floor(GRAIN.x);
+    expect(hiddenFrom(map, { x: gx + 1.95, y: GRAIN.y }, { x: gx + 0.05, y: GRAIN.y })).toBe(false);
+    expect(hiddenFrom(map, { x: gx + 2.05, y: GRAIN.y }, { x: gx + 0.95, y: GRAIN.y })).toBe(true);
   });
 
   it("leaves tributes in the open visible at range", () => {

@@ -1,11 +1,11 @@
 import * as Phaser from "phaser";
 import type { Appearance } from "@/content/appearance";
+import { arenaMapFor } from "@/game/arenas/layout";
 import { type ArenaPreviewPlan, arenaPreviewPlan, PREVIEW_TIMING, previewCameraAt } from "@/game/arenas/preview";
 import { animateCharacter, ensureCharacterTexture, facing } from "@/game/render/phaser-textures";
-import { shade } from "@/game/render/pixel-buffer";
+import { paintArena } from "@/game/render/arena-painter";
 import type { Outfit } from "@/game/render/tribute-sprite";
 import { FixedStepLoop } from "@/game/sim/loop";
-import { Rng } from "@/game/sim/rng";
 import {
   aliveCount,
   type ArenaEvent,
@@ -17,7 +17,6 @@ import {
   DAY_TICKS,
   DAYLIGHT_TICKS,
   type Entrant,
-  generate74thArena,
   hiddenFrom,
   inCover,
   isNight,
@@ -26,7 +25,6 @@ import {
   playerResult,
   type PlayerInput,
   stepArena,
-  Tile,
 } from "@/game/sim/arena";
 
 export type ArenaEntrant = Entrant & { appearance: Appearance };
@@ -106,7 +104,7 @@ export class ArenaScene extends Phaser.Scene {
 
   create(data: ArenaSceneData) {
     this.d = data;
-    this.map = generate74thArena();
+    this.map = arenaMapFor(data.gamesNumber, data.seed);
     this.state = createArena(this.map, data.seed, data.entrants, { fast: process.env.NODE_ENV !== "production" && !!data.fast });
     this.paintMap();
     this.makeItemTextures();
@@ -381,112 +379,8 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private paintMap() {
-    const W = this.map.width;
-    const H = this.map.height;
-    const tex = this.textures.createCanvas("arena-map", W * T, H * T)!;
-    const ctx = tex.getContext();
-    const rng = new Rng(7474);
-    const px = (x: number, y: number, w: number, h: number, c: string) => {
-      ctx.fillStyle = c;
-      ctx.fillRect(x, y, w, h);
-    };
-    for (let ty = 0; ty < H; ty++) {
-      for (let tx = 0; tx < W; tx++) {
-        const tile = this.map.tiles[ty * W + tx];
-        const x = tx * T;
-        const y = ty * T;
-        const grass = () => {
-          px(x, y, T, T, "#5a8f3c");
-          for (let i = 0; i < 5; i++) px(x + rng.int(0, 15), y + rng.int(0, 15), 1, 2, rng.chance(0.5) ? "#4b7d32" : "#6ea34a");
-        };
-        switch (tile) {
-          case Tile.Tree:
-            px(x, y, T, T, "#3b6b2c");
-            break;
-          case Tile.Water:
-            px(x, y, T, T, "#3b7fc4");
-            if (rng.chance(0.5)) px(x + rng.int(1, 10), y + rng.int(2, 13), 5, 1, "#6aa6e0");
-            break;
-          case Tile.Wheat:
-            px(x, y, T, T, "#c9b45a");
-            for (let i = 0; i < 16; i += 3) px(x + i, y + rng.int(0, 3), 1, 12, "#a8923f");
-            break;
-          case Tile.TallGrass:
-            px(x, y, T, T, "#4c8433");
-            for (let i = 0; i < 16; i += 2) {
-              const h = rng.int(8, 13);
-              const top = rng.int(0, 3);
-              px(x + i, y + top, 1, h, rng.chance(0.5) ? "#2f6224" : "#3b7029");
-              px(x + i + 1, y + top + rng.int(1, 3), 1, h - 2, rng.chance(0.6) ? "#76b04f" : "#5f9a40");
-            }
-            px(x, y + 14, T, 2, "#2f6224");
-            break;
-          case Tile.Rock:
-            px(x, y, T, T, "#7d7a74");
-            px(x + rng.int(1, 8), y + rng.int(1, 10), 5, 1, "#5f5c57");
-            px(x + 1, y + 1, 3, 2, "#9a968e");
-            break;
-          case Tile.Cave:
-            px(x, y, T, T, "#3a3530");
-            if (rng.chance(0.3)) px(x + rng.int(1, 13), y + rng.int(1, 13), 2, 2, "#2a2622");
-            break;
-          case Tile.Plate:
-            grass();
-            ctx.fillStyle = "#3a3d46";
-            ctx.beginPath();
-            ctx.arc(x + 8, y + 8, 7, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = "#b8b8c8";
-            ctx.beginPath();
-            ctx.arc(x + 8, y + 8, 6, 0, Math.PI * 2);
-            ctx.fill();
-            break;
-          default:
-            grass();
-        }
-        // Light edge where land meets water.
-        if (tile !== Tile.Water && ty + 1 < H && this.map.tiles[(ty + 1) * W + tx] === Tile.Water) px(x, y + 14, T, 2, "#d8c890");
-      }
-    }
-    // Tree canopies, drawn top to bottom so they overlap like a forest.
-    const circle = (x: number, y: number, r: number, c: string) => {
-      ctx.fillStyle = c;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    };
-    const greens = ["#2f5d2a", "#335f2c", "#2c5627"];
-    for (let ty = 0; ty < H; ty++) {
-      for (let tx = 0; tx < W; tx++) {
-        if (this.map.tiles[ty * W + tx] !== Tile.Tree) continue;
-        const x = tx * T + 8 + rng.int(-1, 1);
-        const y = ty * T + 7 + rng.int(-1, 1);
-        circle(x + 1, y + 3, 10, "rgba(20,40,16,0.55)");
-        circle(x, y, 10, "#1f3f1c");
-        circle(x, y, 9, rng.pick(greens));
-        circle(x - 3, y - 3, 4, "#457f39");
-        circle(x - 4, y - 4, 2, "#5f9c4c");
-      }
-    }
-
-    // The Cornucopia: a golden horn, open to the south.
-    const cx = this.map.center.x * T;
-    const cy = this.map.center.y * T;
-    const gold = "#d4a017";
-    ctx.fillStyle = shade(gold, -0.35);
-    ctx.beginPath();
-    ctx.ellipse(cx, cy - 10, 30, 22, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = gold;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy - 12, 28, 20, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = shade(gold, 0.35);
-    for (let i = 0; i < 5; i++) ctx.fillRect(cx - 24 + i * 11, cy - 30, 3, 34);
-    ctx.fillStyle = "#2a2116";
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + 2, 18, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const tex = this.textures.createCanvas("arena-map", this.map.width * T, this.map.height * T)!;
+    paintArena(tex.getContext(), this.map, T);
     tex.refresh();
     this.add.image(0, 0, "arena-map").setOrigin(0).setDepth(-100);
   }

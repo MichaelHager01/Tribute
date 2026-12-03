@@ -1,9 +1,9 @@
 import "server-only";
 import { randomInt } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Appearance, Gender } from "@/content/appearance";
 import { db } from "@/db";
-import { games, profiles, tributes } from "@/db/schema";
+import { games, gamesResults, profiles, tributes } from "@/db/schema";
 import { canAdvance, type Phase } from "@/game/rules/phases";
 import { rollNewTribute } from "@/game/rules/new-tribute";
 
@@ -33,7 +33,15 @@ export async function getOrCreateActiveTribute(userId: string, displayName: stri
     await tx.insert(profiles).values({ userId, displayName }).onConflictDoNothing();
     const [profile] = await tx.select().from(profiles).where(eq(profiles.userId, userId));
     const creationSeed = newSeed();
-    const { district, skills, arena } = rollNewTribute(creationSeed, profile.unlockedDistricts);
+    const [last] = await tx
+      .select({ arenaId: games.arenaId })
+      .from(gamesResults)
+      .innerJoin(games, eq(games.id, gamesResults.gamesId))
+      .innerJoin(tributes, eq(tributes.id, gamesResults.tributeId))
+      .where(eq(tributes.userId, userId))
+      .orderBy(desc(games.createdAt))
+      .limit(1);
+    const { district, skills, arena } = rollNewTribute(creationSeed, profile.unlockedDistricts, { lastArenaId: last?.arenaId });
     const [game] = await tx
       .insert(games)
       .values({ gamesNumber: arena.gamesNumber, arenaId: arena.id, seed: newSeed(), status: "pending" })

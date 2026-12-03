@@ -162,7 +162,7 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await expect(page.getByTestId("odds-you")).toContainText("Wren Ashby");
   await riseIntoArena(page);
 
-  // 7. The 74th arena: the map preview (overview, then the move-in to the plate, skippable), which
+  // 7. The arena: the map preview (overview, then the move-in to the plate, skippable), which
   // holds the sim still, then the launch countdown, then stepping off the plate early sets off the mines.
   const arena = page.getByTestId("arena");
   await expect(arena.locator("canvas")).toBeVisible();

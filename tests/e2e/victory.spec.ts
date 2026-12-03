@@ -15,7 +15,7 @@ test("victory: flip the dev fast-Games switch, win, see rewards, and be reaped a
   const result = page.getByTestId("games-result");
   await expect(result).toBeVisible({ timeout: 60_000 });
   await expect(result).toHaveAttribute("data-won", "true");
-  await expect(result).toContainText("Hollis Dray, Victor of the 74th Hunger Games");
+  await expect(result).toContainText(/Hollis Dray, Victor of the \d+(st|nd|rd|th) Hunger Games/);
   await expect(result).toContainText("1st");
   await expect(result).toContainText(/\+\d+ experience · \+\d+ fame/);
 

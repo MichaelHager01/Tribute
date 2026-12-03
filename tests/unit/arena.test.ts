@@ -46,9 +46,11 @@ describe("74th arena map", () => {
     expect(generate74thArena().tiles).toEqual(map.tiles);
   });
 
-  it("can path from the Cornucopia to the cave, the grain field, and across the stream", () => {
+  it("can path from the Cornucopia to the cave, the grain field, and the farthest drinking spot", () => {
     const from = map.plates[0];
-    for (const to of [{ x: 17.5, y: 12.5 }, { x: 20.5, y: 57.5 }, { x: 90.5, y: 60.5 }]) {
+    const at = (id: string) => map.landmarks.find((l) => l.id === id)!.pos;
+    const farShore = map.shore.reduce((a, b) => (Math.hypot(b.x - from.x, b.y - from.y) > Math.hypot(a.x - from.x, a.y - from.y) ? b : a));
+    for (const to of [at("cave"), at("grain-field"), farShore]) {
       const path = findPath(map, from, to, 20_000);
       expect(path).not.toBeNull();
       for (const p of path!) expect(walkableAt(map, p.x, p.y)).toBe(true);

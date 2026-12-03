@@ -293,7 +293,7 @@ export async function interviewComplete(tribute: ActiveTribute): Promise<boolean
 
 // --- The Games ------------------------------------------------------------------------------
 
-/** Marks the Games as started. Until more arenas are built, every Games is held in the 74th. */
+/** Marks the Games as started. A Games drawn for an arena that isn't built yet is held in the 74th. */
 export async function startGames(tribute: ActiveTribute): Promise<{ gamesNumber: number; seed: number }> {
   if (!tribute.currentGamesId || !tribute.games) throw new Error("Tribute has no Games");
   const built = ARENAS.find((a) => a.id === tribute.games!.arenaId)?.built;

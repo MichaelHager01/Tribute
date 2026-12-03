@@ -28,6 +28,12 @@ const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 const angleTo = (a: Vec2, b: Vec2) => Math.atan2(b.y - a.y, b.x - a.x);
 const angleDiff = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
+function ordinal(n: number): string {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th"}`;
+}
+
 export function isNight(tick: number): boolean {
   return tick % DAY_TICKS >= DAYLIGHT_TICKS;
 }
@@ -423,7 +429,7 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
 
   if (state.phase === "countdown" && state.tick >= COUNTDOWN_TICKS) {
     state.phase = "running";
-    state.events.push({ type: "message", text: "The gong sounds. Let the 74th Hunger Games begin!" });
+    state.events.push({ type: "message", text: `The gong sounds. Let the ${ordinal(map.gamesNumber)} Hunger Games begin!` });
   }
 
   if (state.tick >= CLOSE_IN_TICK) {
