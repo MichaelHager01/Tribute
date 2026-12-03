@@ -21,6 +21,7 @@ export type TrainingSceneData = {
   player: { name: string; appearance: Appearance; district: number };
   roster: RosterTribute[];
   seed: number;
+  hoursLeft: number;
 };
 
 const T = 16;
@@ -121,7 +122,7 @@ export class TrainingScene extends Phaser.Scene {
     const near = nearestStation(p.pos);
     if (near !== this.near) {
       this.near = near;
-      this.prompt.setText(near ? `E: TALK TO THE ${near.name.toUpperCase()} TRAINER` : "WASD / ARROWS: MOVE");
+      this.prompt.setText(near ? `E: TRAIN AT ${near.name.toUpperCase()}` : "WASD / ARROWS: MOVE");
     }
   }
 
@@ -129,8 +130,8 @@ export class TrainingScene extends Phaser.Scene {
     if (this.talking || !this.near) return;
     this.talking = true;
     const station = this.near;
+    this.game.events.emit("station", station.id);
     await this.dialogue.say(`${station.name} trainer`, TRAINER_LINES[station.id] ?? "Welcome.", 1800);
-    await this.dialogue.say(`${station.name} trainer`, "Training sessions open in the next update. Look around for now.", 1600);
     this.dialogue.setVisible(false);
     this.talking = false;
   }
@@ -141,7 +142,11 @@ export class TrainingScene extends Phaser.Scene {
     const bar = this.add.graphics().setScrollFactor(0).setDepth(900);
     bar.fillStyle(0x1d1621, 0.85).fillRect(0, 0, width, 18);
     this.add.text(6, 5, "TRAINING CENTER · DAY 1", pixelText(f, 8, "#f2c94c")).setScrollFactor(0).setDepth(901);
-    this.add.text(width - 6, 5, "12 HOURS LEFT", pixelText(f, 8, "#f8f4e8")).setOrigin(1, 0).setScrollFactor(0).setDepth(901);
+    const hours = this.add.text(width - 6, 5, "", pixelText(f, 8, "#f8f4e8")).setOrigin(1, 0).setScrollFactor(0).setDepth(901);
+    const showHours = (n: number) => hours.setText(`${n} HOUR${n === 1 ? "" : "S"} LEFT`);
+    this.registry.set("hoursLeft", this.d.hoursLeft);
+    showHours(this.d.hoursLeft);
+    this.registry.events.on("changedata-hoursLeft", (_: unknown, n: number) => showHours(n));
     this.prompt = this.add
       .text(width / 2, this.scale.height - 8, "WASD / ARROWS: MOVE", pixelText(f, 8, "#f8f4e8"))
       .setOrigin(0.5, 1)

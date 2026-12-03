@@ -1,19 +1,14 @@
 /**
- * Order of a tribute's run (project-context "Pre-Games flow"). Later phases are listed so the
- * flow is complete; only the first four have screens so far.
+ * Order of a tribute's run (project-context "Pre-Games flow"). The private Gamemaker session
+ * (milestone 3) slots in between training and the interview; backstory is a standalone step
+ * until the owner picks its place.
  */
-export const PHASE_ORDER = [
-  "district",
-  "creation",
-  "reaping",
-  "training",
-  "private_session",
-  "interview",
-  "games",
-  "complete",
-] as const;
+export const PHASE_ORDER = ["district", "creation", "reaping", "training", "interview", "games", "complete"] as const;
 
 export type Phase = (typeof PHASE_ORDER)[number];
+
+/** Phases where the tribute exists and can write or edit their backstory. */
+export const BACKSTORY_PHASES: readonly Phase[] = ["reaping", "training", "interview"];
 
 export function isPhase(value: string): value is Phase {
   return (PHASE_ORDER as readonly string[]).includes(value);
@@ -29,5 +24,5 @@ export function canAdvance(from: Phase, to: Phase): boolean {
   return nextPhase(from) === to;
 }
 
-/** Phases a player can finish with a plain "continue" (no form data to validate). */
-export const CONTINUE_ONLY_PHASES: readonly Phase[] = ["district", "reaping"];
+/** Phases a player finishes with a plain "continue"; the server checks any extra conditions. */
+export const CONTINUE_ONLY_PHASES: readonly Phase[] = ["district", "reaping", "training", "interview"];

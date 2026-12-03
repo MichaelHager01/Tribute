@@ -1,5 +1,6 @@
 "use client";
 
+import type * as Phaser from "phaser";
 import { useEffect, useRef } from "react";
 import type { SceneName } from "@/game/createGame";
 
@@ -8,24 +9,28 @@ export function PhaserGame({
   scene = "arena",
   data = {},
   onEvent,
+  onReady,
   className = "aspect-[4/3]",
 }: {
   scene?: SceneName;
   data?: object;
   onEvent?: (event: string, payload?: unknown) => void;
+  onReady?: (game: Phaser.Game | null) => void;
   className?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const onEventRef = useRef(onEvent);
+  const onReadyRef = useRef(onReady);
   const dataRef = useRef(data);
 
   useEffect(() => {
     onEventRef.current = onEvent;
-  }, [onEvent]);
+    onReadyRef.current = onReady;
+  }, [onEvent, onReady]);
 
   useEffect(() => {
     let cancelled = false;
-    let game: { destroy: (removeCanvas: boolean) => void } | undefined;
+    let game: Phaser.Game | undefined;
 
     import("@/game/createGame").then(({ createGame }) => {
       if (cancelled || !containerRef.current) return;
@@ -34,10 +39,12 @@ export function PhaserGame({
         if (event === "dialogue-line" && containerRef.current) containerRef.current.dataset.lastLine = String(payload);
         onEventRef.current?.(event, payload);
       });
+      onReadyRef.current?.(game);
     });
 
     return () => {
       cancelled = true;
+      onReadyRef.current?.(null);
       game?.destroy(true);
     };
   }, [scene]);

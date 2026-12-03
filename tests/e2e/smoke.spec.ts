@@ -90,4 +90,37 @@ test("pre-Games flow: district, creator, Reaping, Training Center, and resume", 
 
   await page.reload();
   await expect(phase(page)).toHaveAttribute("data-phase", "training");
+
+  // Spend training hours (saved on the server).
+  await expect(page.getByTestId("hours-left")).toContainText("12");
+  await page.getByRole("button", { name: "Train Archery" }).click();
+  await expect(page.getByTestId("hours-left")).toHaveText(/^(9|10) hours left$/);
+  const afterArchery = await page.getByTestId("hours-left").textContent();
+  await page.reload();
+  await expect(page.getByTestId("hours-left")).toHaveText(afterArchery!);
+
+  // Standalone backstory step with mock AI traits.
+  await page.getByRole("link", { name: "Backstory" }).first().click();
+  await page.getByLabel("Backstory").fill("I set snares for rabbits by the orchard and swim in the river after the harvest.");
+  await page.getByRole("button", { name: "Save backstory" }).click();
+  await expect(page.getByTestId("traits")).toContainText("Trapper");
+  await expect(page.getByTestId("traits")).toContainText("Swimmer");
+  await page.getByLabel("Backstory").fill("My sister is Katniss.");
+  await page.getByRole("button", { name: "Save backstory" }).click();
+  await expect(page.getByText(/Keep them original/)).toBeVisible();
+  await page.getByRole("link", { name: "Back" }).click();
+
+  // Finish training and face Caesar.
+  await page.getByRole("button", { name: /Finish training/ }).click();
+  await expect(phase(page)).toHaveAttribute("data-phase", "interview");
+  for (const answer of ["The orchards! I climb higher than anyone in District 11.", "My little brother. I promised him I'd come home.", "Haha, I'd sleep for a week!"]) {
+    await expect(page.getByTestId("question")).toBeVisible();
+    await page.getByLabel("Your answer").fill(answer);
+    await page.getByRole("button", { name: "Answer" }).click();
+    await expect(page.getByTestId("transcript")).toContainText(answer);
+  }
+  await expect(page.getByTestId("interview-result")).toBeVisible();
+  await expect(page.getByTestId("capitol-feed").locator("li").first()).toBeVisible();
+  await page.getByRole("button", { name: "Enter the arena" }).click();
+  await expect(phase(page)).toHaveAttribute("data-phase", "games");
 });

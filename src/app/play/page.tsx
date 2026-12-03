@@ -1,6 +1,9 @@
+import Link from "next/link";
 import { Suspense } from "react";
+import { aiFor } from "@/ai/usage";
 import { SignOutButton } from "@/components/auth/SignOutButton";
 import { DistrictDeclaration } from "@/components/play/DistrictDeclaration";
+import { InterviewStage } from "@/components/play/InterviewStage";
 import { ReapingCutscene } from "@/components/play/ReapingCutscene";
 import { TrainingCenter } from "@/components/play/TrainingCenter";
 import { TributeCreator } from "@/components/play/TributeCreator";
@@ -8,7 +11,9 @@ import { appearanceSchema, type Gender } from "@/content/appearance";
 import { ordinal } from "@/content/arenas";
 import { getDistrict } from "@/content/districts";
 import { escortFor } from "@/content/escorts";
+import { getOrCreateInterview, getTrainingState } from "@/db/queries/run";
 import { getOrCreateActiveTribute } from "@/db/queries/tributes";
+import { BACKSTORY_PHASES } from "@/game/rules/phases";
 import { generateRoster } from "@/game/rules/roster";
 import { requireUser } from "@/lib/session";
 
@@ -58,16 +63,30 @@ async function CurrentPhase() {
         />
       );
       break;
-    default:
+    case "training": {
+      const trainingState = await getTrainingState(tribute);
       screen = appearance.success && (
         <TrainingCenter
+          initialSkills={trainingState.skills}
           data={{
             player: { name: tribute.name, appearance: appearance.data, district: district.number },
             roster: generateRoster(gamesSeed, { district: district.number, gender }),
             seed: gamesSeed,
+            hoursLeft: trainingState.hoursLeft,
           }}
         />
       );
+      break;
+    }
+    case "interview": {
+      const interview = await getOrCreateInterview(tribute, await aiFor(user.id));
+      screen = appearance.success && (
+        <InterviewStage initial={interview} tribute={{ name: tribute.name, district: district.number, appearance: appearance.data }} />
+      );
+      break;
+    }
+    default:
+      screen = <p className="p-8 text-muted-foreground">The arena is being built.</p>;
   }
 
   return (
@@ -75,6 +94,11 @@ async function CurrentPhase() {
       <header className="flex items-center justify-between gap-4 border-b border-stone-800 px-4 py-3">
         <p className="font-pixel text-[10px] tracking-[0.3em] text-amber-400 uppercase">Tribute</p>
         <div className="flex items-center gap-3 text-sm text-muted-foreground">
+          {(BACKSTORY_PHASES as readonly string[]).includes(tribute.currentPhase) && (
+            <Link href="/play/backstory" className="underline-offset-4 hover:underline">
+              Backstory
+            </Link>
+          )}
           <span data-testid="welcome">
             {tribute.name ? `${tribute.name} · District ${district.number}` : `Welcome, ${user.name}`}
           </span>

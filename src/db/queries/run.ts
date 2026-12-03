@@ -1,0 +1,165 @@
+import "server-only";
+import { and, eq } from "drizzle-orm";
+import type { InterviewAngle, InterviewScore } from "@/ai/schemas";
+import type { AIProvider } from "@/ai/types";
+import type { SkillId } from "@/content/skills";
+import { db } from "@/db";
+import { interviews, tributes, training } from "@/db/schema";
+import { capScores, dominantAngle, INTERVIEW_QUESTIONS, startingPopularity } from "@/game/rules/interview";
+import { trainSkill, TRAINING_HOURS, hoursSpent } from "@/game/rules/training";
+import type { ActiveTribute } from "./tributes";
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function lockActive(tx: Tx, userId: string) {
+  const [row] = await tx
+    .select()
+    .from(tributes)
+    .where(and(eq(tributes.userId, userId), eq(tributes.status, "in_progress")))
+    .for("update");
+  return row ?? null;
+}
+
+// --- Backstory ------------------------------------------------------------------------------
+
+export async function saveBackstory(tributeId: string, backstory: string, traits: string[]) {
+  await db.update(tributes).set({ backstory, traits }).where(eq(tributes.id, tributeId));
+}
+
+// --- Training -------------------------------------------------------------------------------
+
+export type TrainingState = { hoursPerSkill: Record<string, number>; hoursLeft: number; skills: Record<string, number> };
+
+export async function getTrainingState(tribute: ActiveTribute): Promise<TrainingState> {
+  const [row] = tribute.currentGamesId
+    ? await db
+        .select()
+        .from(training)
+        .where(and(eq(training.tributeId, tribute.id), eq(training.gamesId, tribute.currentGamesId)))
+    : [];
+  const hoursPerSkill = row?.hoursPerSkill ?? {};
+  return { hoursPerSkill, hoursLeft: TRAINING_HOURS - hoursSpent(hoursPerSkill), skills: tribute.skills };
+}
+
+export async function trainForUser(
+  userId: string,
+  skill: SkillId,
+): Promise<{ ok: true; state: TrainingState; level: number } | { ok: false; error: string }> {
+  return db.transaction(async (tx) => {
+    const tribute = await lockActive(tx, userId);
+    if (!tribute || tribute.currentPhase !== "training" || !tribute.currentGamesId) {
+      return { ok: false as const, error: "Training is over for this tribute." };
+    }
+    const [row] = await tx
+      .select()
+      .from(training)
+      .where(and(eq(training.tributeId, tribute.id), eq(training.gamesId, tribute.currentGamesId)));
+    const result = trainSkill(tribute.skills, row?.hoursPerSkill ?? {}, skill);
+    if (!result.ok) return result;
+    await tx
+      .insert(training)
+      .values({ tributeId: tribute.id, gamesId: tribute.currentGamesId, hoursPerSkill: result.hoursPerSkill })
+      .onConflictDoUpdate({ target: [training.tributeId, training.gamesId], set: { hoursPerSkill: result.hoursPerSkill } });
+    await tx.update(tributes).set({ skills: result.skills }).where(eq(tributes.id, tribute.id));
+    return {
+      ok: true as const,
+      level: result.level,
+      state: { hoursPerSkill: result.hoursPerSkill, hoursLeft: result.hoursLeft, skills: result.skills },
+    };
+  });
+}
+
+// --- Interview ------------------------------------------------------------------------------
+
+export type InterviewFeedback = {
+  reaction: string;
+  fanComments: { name: string; text: string }[];
+  angle?: InterviewAngle;
+  scores?: InterviewScore["scores"];
+};
+
+export type InterviewState = {
+  questions: string[];
+  answers: string[];
+  feedback: InterviewFeedback[];
+  done: boolean;
+  startingPopularity: number | null;
+  angle: InterviewAngle | null;
+};
+
+function toState(row: typeof interviews.$inferSelect): InterviewState {
+  return {
+    questions: row.questions,
+    answers: row.answers,
+    feedback: row.crowdReactions.map((r, i) => ({ ...r, angle: r.angle as InterviewAngle | undefined, scores: row.aiScores[i] })),
+    done: row.answers.length >= INTERVIEW_QUESTIONS,
+    startingPopularity: row.startingPopularity,
+    angle: row.angle,
+  };
+}
+
+function tributeContext(t: typeof tributes.$inferSelect) {
+  return { name: t.name, district: t.district, age: t.age, backstory: t.backstory };
+}
+
+/** Returns the interview for the current Games, creating it with Caesar's first question. */
+export async function getOrCreateInterview(tribute: ActiveTribute, ai: AIProvider): Promise<InterviewState> {
+  if (!tribute.currentGamesId) throw new Error("Tribute has no Games");
+  const where = and(eq(interviews.tributeId, tribute.id), eq(interviews.gamesId, tribute.currentGamesId));
+  const [existing] = await db.select().from(interviews).where(where);
+  if (existing) return toState(existing);
+  const { question } = await ai.nextInterviewQuestion({ tribute: tributeContext(tribute), previous: [] });
+  await db.insert(interviews).values({ tributeId: tribute.id, gamesId: tribute.currentGamesId, questions: [question] }).onConflictDoNothing();
+  const [row] = await db.select().from(interviews).where(where);
+  return toState(row);
+}
+
+export async function answerInterview(
+  userId: string,
+  answer: string,
+  ai: AIProvider,
+): Promise<{ ok: true; state: InterviewState } | { ok: false; error: string }> {
+  return db.transaction(async (tx) => {
+    const tribute = await lockActive(tx, userId);
+    if (!tribute || tribute.currentPhase !== "interview" || !tribute.currentGamesId) {
+      return { ok: false as const, error: "The interview is over." };
+    }
+    const where = and(eq(interviews.tributeId, tribute.id), eq(interviews.gamesId, tribute.currentGamesId));
+    const [row] = await tx.select().from(interviews).where(where);
+    if (!row || row.answers.length >= INTERVIEW_QUESTIONS || row.questions.length !== row.answers.length + 1) {
+      return { ok: false as const, error: "Caesar isn't waiting on an answer." };
+    }
+    const question = row.questions[row.answers.length];
+    const context = tributeContext(tribute);
+    const result = await ai.scoreInterviewAnswer({ tribute: context, turn: { question, answer } });
+    const scores = capScores(result.scores);
+    const answers = [...row.answers, answer];
+    const aiScores = [...row.aiScores, scores];
+    const crowdReactions = [...row.crowdReactions, { reaction: result.crowdReaction, fanComments: result.fanComments.slice(0, 6), angle: result.angle }];
+    const questions = [...row.questions];
+    let popularity: number | null = null;
+    let angle: InterviewAngle | null = null;
+    if (answers.length < INTERVIEW_QUESTIONS) {
+      const previous = answers.map((a, i) => ({ question: questions[i], answer: a }));
+      questions.push((await ai.nextInterviewQuestion({ tribute: context, previous })).question);
+    } else {
+      popularity = startingPopularity({ scores: aiScores, age: tribute.age, traits: tribute.traits });
+      angle = dominantAngle(crowdReactions.map((r) => r.angle as InterviewAngle));
+    }
+    const [updated] = await tx
+      .update(interviews)
+      .set({ questions, answers, aiScores, crowdReactions, startingPopularity: popularity, angle })
+      .where(where)
+      .returning();
+    return { ok: true as const, state: toState(updated) };
+  });
+}
+
+export async function interviewComplete(tribute: ActiveTribute): Promise<boolean> {
+  if (!tribute.currentGamesId) return false;
+  const [row] = await db
+    .select({ n: interviews.startingPopularity })
+    .from(interviews)
+    .where(and(eq(interviews.tributeId, tribute.id), eq(interviews.gamesId, tribute.currentGamesId)));
+  return row?.n !== null && row?.n !== undefined;
+}

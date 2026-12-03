@@ -176,7 +176,7 @@ export const interviews = pgTable(
   answers: jsonb("answers").$type<string[]>().notNull().default([]),
   aiScores: jsonb("ai_scores").$type<InterviewScores[]>().notNull().default([]),
   crowdReactions: jsonb("crowd_reactions")
-    .$type<{ reaction: string; fanComments: { name: string; text: string }[] }[]>()
+    .$type<{ reaction: string; fanComments: { name: string; text: string }[]; angle?: string }[]>()
     .notNull()
     .default([]),
   angle: interviewAngle("angle"),

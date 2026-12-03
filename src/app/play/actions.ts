@@ -1,33 +1,88 @@
 "use server";
 
 import { headers } from "next/headers";
-import { advanceTributePhase, saveTributeCreation } from "@/db/queries/tributes";
+import { aiFor } from "@/ai/usage";
+import { backstoryTraitsSchema } from "@/ai/schemas";
+import { clampTraits } from "@/content/traits";
+import { answerInterview, interviewComplete, saveBackstory, trainForUser, type InterviewState, type TrainingState } from "@/db/queries/run";
+import { advanceTributePhase, getActiveTribute, saveTributeCreation } from "@/db/queries/tributes";
 import { auth } from "@/lib/auth";
+import { ANSWER_MAX, BACKSTORY_MAX, cleanPlayerText } from "@/game/rules/content-check";
 import { validateCreation } from "@/game/rules/creation";
-import { CONTINUE_ONLY_PHASES, isPhase, nextPhase } from "@/game/rules/phases";
+import { BACKSTORY_PHASES, CONTINUE_ONLY_PHASES, isPhase, nextPhase } from "@/game/rules/phases";
+import { STATION_SKILL } from "@/game/rules/training";
+import type { TrainingStationId } from "@/game/sim/training-room";
 
 export type ActionResult = { ok: true } | { ok: false; error: string };
 
-async function sessionUserId(): Promise<string | null> {
+async function sessionUser(): Promise<{ id: string } | null> {
   const session = await auth.api.getSession({ headers: await headers() });
-  return session?.user.id ?? null;
+  return session ? { id: session.user.id } : null;
 }
 
-/** Finishes a phase that has no form (district declaration, Reaping). */
+const SIGNED_OUT = { ok: false as const, error: "Please sign in again." };
+
+/** Finishes a phase that has no form of its own (district, Reaping, training, interview). */
 export async function continuePhase(from: string): Promise<ActionResult> {
-  const userId = await sessionUserId();
-  if (!userId) return { ok: false, error: "Please sign in again." };
+  const user = await sessionUser();
+  if (!user) return SIGNED_OUT;
   if (!isPhase(from) || !CONTINUE_ONLY_PHASES.includes(from)) return { ok: false, error: "That step can't be skipped." };
+  if (from === "interview") {
+    const tribute = await getActiveTribute(user.id);
+    if (!tribute || !(await interviewComplete(tribute))) return { ok: false, error: "Finish the interview first." };
+  }
   const to = nextPhase(from);
-  if (!to || !(await advanceTributePhase(userId, from, to))) return { ok: false, error: "Your tribute has already moved on." };
+  if (!to || !(await advanceTributePhase(user.id, from, to))) return { ok: false, error: "Your tribute has already moved on." };
   return { ok: true };
 }
 
 export async function submitCreation(raw: unknown): Promise<ActionResult> {
-  const userId = await sessionUserId();
-  if (!userId) return { ok: false, error: "Please sign in again." };
+  const user = await sessionUser();
+  if (!user) return SIGNED_OUT;
   const result = validateCreation(raw);
   if (!result.ok) return result;
-  if (!(await saveTributeCreation(userId, result.value))) return { ok: false, error: "Your tribute has already moved on." };
+  if (!(await saveTributeCreation(user.id, result.value))) return { ok: false, error: "Your tribute has already moved on." };
   return { ok: true };
+}
+
+export async function submitBackstory(
+  raw: string,
+): Promise<{ ok: true; traits: string[] } | { ok: false; error: string }> {
+  const user = await sessionUser();
+  if (!user) return SIGNED_OUT;
+  const tribute = await getActiveTribute(user.id);
+  if (!tribute || !(BACKSTORY_PHASES as readonly string[]).includes(tribute.currentPhase)) {
+    return { ok: false, error: "Create your tribute before writing a backstory." };
+  }
+  const cleaned = cleanPlayerText(String(raw), BACKSTORY_MAX);
+  if (!cleaned.ok) return cleaned;
+  const ai = await aiFor(user.id);
+  const parsed = backstoryTraitsSchema.safeParse(await ai.pickBackstoryTraits({ backstory: cleaned.text, tributeName: tribute.name }));
+  const result = parsed.success ? parsed.data : { traitIds: [], claimsCanonCharacter: false };
+  if (result.claimsCanonCharacter) {
+    return { ok: false, error: "Your tribute can't be, or be related to, a character from the books. Keep them original." };
+  }
+  const traits = clampTraits(result.traitIds);
+  await saveBackstory(tribute.id, cleaned.text, traits);
+  return { ok: true, traits };
+}
+
+export async function trainAtStation(
+  station: string,
+): Promise<{ ok: true; state: TrainingState; level: number } | { ok: false; error: string }> {
+  const user = await sessionUser();
+  if (!user) return SIGNED_OUT;
+  const skill = STATION_SKILL[station as TrainingStationId];
+  if (!skill) return { ok: false, error: "Unknown station." };
+  return trainForUser(user.id, skill);
+}
+
+export async function submitInterviewAnswer(
+  raw: string,
+): Promise<{ ok: true; state: InterviewState } | { ok: false; error: string }> {
+  const user = await sessionUser();
+  if (!user) return SIGNED_OUT;
+  const cleaned = cleanPlayerText(String(raw), ANSWER_MAX);
+  if (!cleaned.ok) return cleaned;
+  return answerInterview(user.id, cleaned.text, await aiFor(user.id));
 }
