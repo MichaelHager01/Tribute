@@ -33,6 +33,8 @@ export type ArenaSceneData = {
   seed: number;
   gamesNumber: number;
   entrants: ArenaEntrant[];
+  /** Dev-only fast Games; ignored in production builds. */
+  fast?: boolean;
 };
 
 export type ArenaHud = {
@@ -84,7 +86,7 @@ export class ArenaScene extends Phaser.Scene {
   create(data: ArenaSceneData) {
     this.d = data;
     this.map = generate74thArena();
-    this.state = createArena(this.map, data.seed, data.entrants);
+    this.state = createArena(this.map, data.seed, data.entrants, { fast: process.env.NODE_ENV !== "production" && !!data.fast });
     this.paintMap();
     this.makeItemTextures();
 

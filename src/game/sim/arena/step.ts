@@ -414,13 +414,18 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
     if (before === Infinity) state.events.push({ type: "message", text: "Fire sweeps in from the edges. The Gamemakers are driving everyone together." });
   }
 
+  if (state.fast && state.phase === "running" && (state.tick - COUNTDOWN_TICKS) % 20 === 0) {
+    const victims = state.tributes.filter((t) => t.alive && !t.isPlayer);
+    if (victims.length > 0) kill(state, victims[rng.int(0, victims.length - 1)], "Eliminated by the dev fast-Games option");
+  }
+
   for (const t of state.tributes) {
     if (!t.alive) continue;
     if (t.cooldown > 0) t.cooldown--;
     if (t.hurtTicks > 0) t.hurtTicks--;
 
     if (t.isPlayer) drivePlayer(map, state, rng, t, input);
-    else if (state.phase === "running") {
+    else if (state.phase === "running" && !state.fast) {
       if (--t.ai.thinkIn <= 0) {
         t.ai.thinkIn = THINK_EVERY;
         think(map, state, rng, t);

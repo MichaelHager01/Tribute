@@ -150,3 +150,17 @@ describe("arena simulation", () => {
     expect(arenaStats({ ...base, traits: ["miners_lungs"] }).maxStamina).toBe(110);
   });
 });
+
+describe("dev fast Games", () => {
+  it("lets the player win in under 30 seconds of Games time", () => {
+    const s = createArena(map, 11, entrants(11), { fast: true });
+    while (s.phase !== "over" && s.tick < 2000) stepArena(map, s, {});
+    expect(s.phase).toBe("over");
+    expect(s.tick).toBeLessThan(COUNTDOWN_TICKS + 30 * 20);
+    expect(playerResult(s)).toMatchObject({ won: true, placement: 1, daysSurvived: 1 });
+  });
+
+  it("is off unless asked for", () => {
+    expect(createArena(map, 11, entrants(11)).fast).toBeUndefined();
+  });
+});

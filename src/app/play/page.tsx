@@ -99,6 +99,7 @@ async function CurrentPhase() {
           data={{
             seed: started.seed,
             gamesNumber: started.gamesNumber,
+            fast: process.env.NODE_ENV !== "production" && process.env.TRIBUTE_FAST_GAMES === "1",
             entrants: [
               {
                 id: "player",

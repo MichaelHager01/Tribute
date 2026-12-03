@@ -96,7 +96,10 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
       <header className="flex items-end justify-between gap-4">
         <div>
           <p className="font-pixel text-[10px] tracking-[0.3em] text-amber-400 uppercase">The {ordinal(data.gamesNumber)} Hunger Games</p>
-          <h1 className="mt-1 text-xl font-semibold">The arena</h1>
+          <h1 className="mt-1 text-xl font-semibold">
+            The arena
+            {data.fast && <span className="font-pixel ml-3 rounded-sm bg-fuchsia-700 px-2 py-1 align-middle text-[8px] text-white">Dev fast Games</span>}
+          </h1>
         </div>
         <p className="text-xs text-muted-foreground">WASD move · Shift sprint · Click/Space attack · 1 melee · 2 bow · E pick up/drink · Q eat</p>
       </header>
@@ -154,7 +157,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
         )}
 
         {result && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/80 p-6" data-testid="games-result" data-won={result.won}>
+          <div className="absolute inset-0 flex items-center justify-center bg-black/90 p-6 backdrop-blur-[2px]" data-testid="games-result" data-won={result.won}>
             <div className="max-w-md space-y-4 text-center">
               {result.won ? (
                 <>

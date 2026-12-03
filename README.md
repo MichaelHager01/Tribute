@@ -72,6 +72,8 @@ pnpm test        # Vitest unit tests
 pnpm test:e2e    # Playwright browser tests (needs pnpm db:setup first, and pnpm exec playwright install chromium the first time)
 ```
 
+To test the victory screen without playing a full Games, start the server with `TRIBUTE_FAST_GAMES=1 pnpm dev`. In development only, the computer tributes then stay passive and one falls every second after the gong, so the player wins in about 25 seconds. The flag does nothing in production builds. `E2E_FAST_GAMES=1 pnpm test:e2e` runs the victory browser test against that server.
+
 The unit tests cover the seeded simulation, starting-skill rolls and their caps, the phase order, the name check, the computer-controlled roster, training hours, interview scoring, background traits, and the arena: map layout, pathfinding, combat, hunger and thirst, and full Games between computer tributes ending inside 30 minutes. The browser test signs up with an invite code and plays through the whole flow: district declaration, tribute creation, the backstory, the Reaping, training, the interview (checking that Caesar asks about the backstory), and the arena launch (stepping off the plate early to check the death screen), including signing out and back in to check that progress is saved.
 
 # Project Layout

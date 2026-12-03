@@ -42,7 +42,7 @@ function spot(map: ArenaMap, rng: Rng, center: Vec2, minR: number, maxR: number)
   return { x: center.x, y: center.y + 3 };
 }
 
-export function createArena(map: ArenaMap, seed: number, entrants: Entrant[]): ArenaState {
+export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], opts: { fast?: boolean } = {}): ArenaState {
   const rng = new Rng(seed);
   const tributes: ArenaTribute[] = entrants.map((e, i) => {
     const stats = arenaStats(e);
@@ -112,5 +112,6 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[]): A
     nextId,
     events: [],
     safeRadius: Infinity,
+    ...(opts.fast ? { fast: true } : {}),
   };
 }

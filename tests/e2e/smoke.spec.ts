@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { continueThroughPrivateSession } from "./helpers";
 
 // Needs Postgres running, migrations applied, and the INVITE_CODES seeded (`pnpm db:setup`).
 const INVITE_CODE = process.env.E2E_INVITE_CODE ?? "PANEM-74";
@@ -117,6 +118,7 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
 
   // 6. Finish training and face Caesar, whose questions come from the backstory.
   await page.getByRole("button", { name: /Finish training/ }).click();
+  await continueThroughPrivateSession(page);
   await expect(phase(page)).toHaveAttribute("data-phase", "interview");
   const expectedDetails = ["little brother", "fishing hook", "the river"];
   for (const [i, answer] of ["I'd tell him to keep the fire going.", "Grandpa made it for me before he passed.", "Haha, cold water and good fishing!"].entries()) {

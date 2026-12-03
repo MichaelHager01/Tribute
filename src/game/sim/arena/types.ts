@@ -97,6 +97,8 @@ export type ArenaState = {
   winnerId?: string;
   /** Radius of the safe area once the Gamemakers close in (tiles); Infinity before that. */
   safeRadius: number;
+  /** Dev-only: computer tributes stay passive and fall one per second, to test the victory path. */
+  fast?: boolean;
 };
 
 export type PlayerInput = {
