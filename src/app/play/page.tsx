@@ -30,6 +30,7 @@ import { BACKSTORY_PHASES } from "@/game/rules/phases";
 import { allianceOfferers, scoutReport } from "@/game/rules/alliances";
 import { generateRoster } from "@/game/rules/roster";
 import { bestSkills, stationForSkill } from "@/game/rules/training";
+import { fastGamesState } from "@/lib/fast-games-server";
 import { requireUser } from "@/lib/session";
 
 export default function PlayPage() {
@@ -133,6 +134,7 @@ async function CurrentPhase() {
       const started = await startGames(tribute);
       const roster = generateRoster(started.seed, { district: district.number, gender });
       const { alliances } = await getTrainingState(tribute);
+      const devFast = await fastGamesState();
       const myScore = (await trainingScoreFor(tribute)) ?? 1;
       const odds = oddsBoard([
         {
@@ -150,13 +152,13 @@ async function CurrentPhase() {
         }),
       ]).map((o) => ({ ...o, you: o.id === "player" }));
       screen = appearance.success && (
-        <GamesPhase odds={odds} gamesTitle={`The ${ordinal(started.gamesNumber)} Hunger Games`}>
+        <GamesPhase odds={odds} gamesTitle={`The ${ordinal(started.gamesNumber)} Hunger Games`} devFastGames={devFast}>
           <ArenaGame
             tributeName={tribute.name}
             data={{
               seed: started.seed,
               gamesNumber: started.gamesNumber,
-              fast: process.env.NODE_ENV !== "production" && process.env.TRIBUTE_FAST_GAMES === "1",
+              fast: devFast.on,
               entrants: [
                 {
                   id: "player",

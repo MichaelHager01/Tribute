@@ -23,7 +23,7 @@ export async function signIn(page: Page, email: string) {
 }
 
 /** Plays a fresh account through every pre-Games step as quickly as possible. */
-export async function playToArena(page: Page, tributeName = "Wren Ashby") {
+export async function playToArena(page: Page, tributeName = "Wren Ashby", opts: { beforeRise?: "fast-games" | "inspect-switch" } = {}) {
   await signUp(page, `fast-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.test`);
   await expect(page.getByTestId("district-number")).toHaveAttribute("data-revealed", "true", { timeout: 10_000 });
   await page.getByRole("button", { name: "Create your tribute" }).click();
@@ -47,6 +47,21 @@ export async function playToArena(page: Page, tributeName = "Wren Ashby") {
   }
   await page.getByRole("button", { name: "Enter the arena" }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "games");
+  if (opts.beforeRise) {
+    const toggle = page.getByRole("switch", { name: "Dev fast Games" });
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    if (opts.beforeRise === "inspect-switch") {
+      await page.reload();
+      await expect(page.getByRole("switch", { name: "Dev fast Games" })).toHaveAttribute("aria-checked", "true");
+      await page.getByRole("switch", { name: "Dev fast Games" }).click();
+      await expect(page.getByRole("switch", { name: "Dev fast Games" })).toHaveAttribute("aria-checked", "false");
+      await riseIntoArena(page);
+      await expect(page.getByText("Dev fast Games")).toHaveCount(0);
+      return;
+    }
+  }
   await riseIntoArena(page);
 }
 

@@ -21,6 +21,7 @@ import {
 } from "@/db/queries/run";
 import { advanceTributePhase, getActiveTribute, saveTributeCreation } from "@/db/queries/tributes";
 import { auth } from "@/lib/auth";
+import { setFastGamesCookie } from "@/lib/fast-games-server";
 import { ANSWER_MAX, BACKSTORY_MAX, cleanPlayerText } from "@/game/rules/content-check";
 import { validateCreation } from "@/game/rules/creation";
 import { BACKSTORY_PHASES, CONTINUE_ONLY_PHASES, isPhase, nextPhase } from "@/game/rules/phases";
@@ -176,4 +177,12 @@ export async function demonstrateForGamemakers(skills: unknown, boldMove: unknow
   if (!user) return SIGNED_OUT;
   if (!validDemonstration(skills)) return { ok: false, error: "Pick one or two skills to show." };
   return runPrivateSession(user.id, skills, boldMove === true);
+}
+
+/** Dev-only: turns fast Games on or off for this browser. Rejected unless NODE_ENV is development. */
+export async function setDevFastGames(on: boolean): Promise<ActionResult> {
+  const user = await sessionUser();
+  if (!user) return SIGNED_OUT;
+  if (!(await setFastGamesCookie(on === true))) return { ok: false, error: "Fast Games are only available on a development server." };
+  return { ok: true };
 }

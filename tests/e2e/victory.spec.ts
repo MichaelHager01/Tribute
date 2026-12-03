@@ -1,14 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { phase, playToArena } from "./helpers";
 
-// Needs the dev server started with TRIBUTE_FAST_GAMES=1 (see README): `E2E_FAST_GAMES=1 pnpm test:e2e`.
-test.skip(process.env.E2E_FAST_GAMES !== "1", "Set E2E_FAST_GAMES=1 and run the dev server with TRIBUTE_FAST_GAMES=1");
-
-test("victory: win the Games, see rewards, and be reaped again", async ({ page }) => {
+// Uses the dev-only in-app fast-Games switch on the odds board (the dev server runs in development).
+test("victory: flip the dev fast-Games switch, win, see rewards, and be reaped again", async ({ page }) => {
   test.setTimeout(150_000);
-  await playToArena(page, "Hollis Dray");
+  await playToArena(page, "Hollis Dray", { beforeRise: "fast-games" });
 
   await expect(page.getByText("Dev fast Games")).toBeVisible();
+  await page.getByRole("button", { name: /Skip preview/ }).click({ timeout: 15_000 }).catch(() => {});
   await expect(page.getByTestId("countdown")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("countdown")).toBeHidden({ timeout: 15_000 });
   await expect(page.getByTestId("kill-feed").locator("li").first()).toBeVisible({ timeout: 10_000 });
@@ -22,4 +21,9 @@ test("victory: win the Games, see rewards, and be reaped again", async ({ page }
 
   await result.getByRole("button", { name: "Return home and be reaped again" }).click();
   await expect(phase(page)).toHaveAttribute("data-phase", "district");
+});
+
+test("the dev switch is off by default and turns back off", async ({ page }) => {
+  test.setTimeout(150_000);
+  await playToArena(page, "Maren Holt", { beforeRise: "inspect-switch" });
 });
