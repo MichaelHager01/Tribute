@@ -6,7 +6,7 @@ import { reapingOutfit } from "@/game/render/tribute-sprite";
 import { trophyFor } from "@/game/rules/progression";
 import { randomAppearance } from "@/game/rules/roster";
 import { Rng } from "@/game/sim/rng";
-import { DialogueBox, pixelText, tweenTo, wait } from "./shared";
+import { DialogueBox, tweenTo, wait, worldLabel } from "./shared";
 
 export type VillageSceneData = {
   fontFamily: string;
@@ -160,19 +160,17 @@ export class VillageScene extends Phaser.Scene {
     for (const x of [18, 96, 176, 300, 380, 462]) this.drawSpruce(this.add.graphics().setDepth(318), x, 318, rng.int(46, 58), false);
 
     const label = (x: number, y: number, text: string, color: string) =>
-      this.add.text(x, y, text, pixelText(this.d.fontFamily, 6, color)).setOrigin(0.5, 0).setBackgroundColor("#1d1621cc").setPadding(3, 2, 3, 2).setDepth(700);
+      worldLabel(this, this.d.fontFamily, x, y, text, { color, wrap: 72 }).setOrigin(0.5, 0).setDepth(700);
     label(HOUSE_XS[MINE], HOUSE_BOTTOM + 14, this.d.victor.name.toUpperCase(), "#f2c94c");
     this.d.neighbours.slice(0, NEIGHBOUR_ORDER.length).forEach((name, n) => label(HOUSE_XS[NEIGHBOUR_ORDER[n]], HOUSE_BOTTOM + 14, name.toUpperCase(), "#f8f4e8"));
-    this.add
-      .text(
-        width / 2,
-        6,
-        this.d.mode === "home" ? `HOME OF ${this.d.victor.name.toUpperCase()} · DISTRICT ${d}` : `VICTOR'S VILLAGE · DISTRICT ${d}`,
-        pixelText(this.d.fontFamily, 8, "#f8f4e8"),
-      )
+    worldLabel(
+      this,
+      this.d.fontFamily,
+      width / 2,
+      6,
+      this.d.mode === "home" ? `HOME OF ${this.d.victor.name.toUpperCase()} · DISTRICT ${d}` : `VICTOR'S VILLAGE · DISTRICT ${d}`,
+    )
       .setOrigin(0.5, 0)
-      .setBackgroundColor("#1d1621cc")
-      .setPadding(4, 3, 4, 3)
       .setDepth(6000);
   }
 
@@ -296,10 +294,8 @@ export class VillageScene extends Phaser.Scene {
     const { fame = 0, wins = 1 } = this.d;
     const x = HOUSE_XS[MINE];
     this.drawTrophy(x - 22, HOUSE_BOTTOM - 4, trophyFor(fame));
-    this.add
-      .text(x, HOUSE_TOP - 50, "★".repeat(Math.min(wins, 5)), pixelText(this.d.fontFamily, 8, "#f2c94c"))
+    worldLabel(this, this.d.fontFamily, x, HOUSE_TOP - 50, "★".repeat(Math.min(wins, 5)), { color: "#f2c94c", style: "outline" })
       .setOrigin(0.5, 0)
-      .setStroke("#1d1621", 3)
       .setDepth(700);
     this.spawnTownsfolk(4);
     const key = this.victorTexture();

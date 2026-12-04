@@ -7,7 +7,7 @@ import { shade } from "@/game/render/pixel-buffer";
 import { reapingOutfit } from "@/game/render/tribute-sprite";
 import { randomAppearance } from "@/game/rules/roster";
 import { Rng } from "@/game/sim/rng";
-import { DialogueBox, pixelText, tweenTo, wait } from "./shared";
+import { DialogueBox, tweenTo, wait, worldLabel } from "./shared";
 
 export type ReapingSceneData = {
   fontFamily: string;
@@ -128,7 +128,7 @@ export class ReapingScene extends Phaser.Scene {
       for (const y of [182, 328]) g.fillRect(x - 1, y - 4, 3, 6);
     }
 
-    this.add.text(8, 130, `DISTRICT ${this.d.player.district}`, pixelText(this.d.fontFamily, 8, "#f8f4e8")).setStroke("#1d1621", 3);
+    worldLabel(this, this.d.fontFamily, 8, 130, `DISTRICT ${this.d.player.district}`);
   }
 
   private spawnCrowd(): Actor[] {

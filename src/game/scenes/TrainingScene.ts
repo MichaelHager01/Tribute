@@ -17,7 +17,7 @@ import {
   type TrainingStation,
   type TrainingStationId,
 } from "@/game/sim/training-room";
-import { DialogueBox, pixelText } from "./shared";
+import { DialogueBox, pixelText, worldLabel } from "./shared";
 
 export type TrainingSceneData = {
   fontFamily: string;
@@ -92,17 +92,11 @@ export class TrainingScene extends Phaser.Scene {
       this.npcSprites.set(tribute.id, this.add.sprite(0, 0, key, standFrame("down")).setOrigin(0.5, 1));
       this.npcLabels.set(
         tribute.id,
-        this.add
-          .text(0, 0, `${tribute.name} · D${tribute.district}`, pixelText(data.fontFamily, 6, "#f8f4e8"))
-          .setOrigin(0.5, 1)
-          .setBackgroundColor("#1d1621cc")
-          .setPadding(2, 1, 2, 1)
-          .setDepth(9500)
-          .setVisible(false),
+        worldLabel(this, data.fontFamily, 0, 0, `${tribute.name} · D${tribute.district}`).setOrigin(0.5, 1).setDepth(9500).setVisible(false),
       );
       this.allyMarkers.set(
         tribute.id,
-        this.add.text(0, 0, "♦", pixelText(data.fontFamily, 8, "#5fd38d")).setOrigin(0.5, 1).setStroke("#1d1621", 3).setDepth(9400).setVisible(false),
+        worldLabel(this, data.fontFamily, 0, 0, "♦", { color: "#5fd38d", style: "outline" }).setOrigin(0.5, 1).setDepth(9400).setVisible(false),
       );
     }
     const showAllies = (ids: string[]) => {
@@ -113,7 +107,7 @@ export class TrainingScene extends Phaser.Scene {
     this.registry.events.on("changedata-allies", (_: unknown, ids: string[]) => showAllies(ids));
     const playerKey = ensureCharacterTexture(this, "player", data.player.appearance, UNIFORM);
     this.playerSprite = this.add.sprite(0, 0, playerKey, standFrame("up")).setOrigin(0.5, 1);
-    this.marker = this.add.text(0, 0, "▼", pixelText(data.fontFamily, 8, "#f2c94c")).setOrigin(0.5, 1).setStroke("#1d1621", 3);
+    this.marker = worldLabel(this, data.fontFamily, 0, 0, "▼", { color: "#f2c94c", style: "outline" }).setOrigin(0.5, 1);
     this.tweens.add({ targets: this.marker, alpha: 0.4, yoyo: true, repeat: -1, duration: 500 });
 
     this.loop = new FixedStepLoop(() => {
@@ -162,7 +156,7 @@ export class TrainingScene extends Phaser.Scene {
       const close = Math.hypot(npc.pos.x - p.pos.x, npc.pos.y - p.pos.y) < 3;
       this.npcLabels.get(npc.id)!.setPosition(sprite.x, sprite.y - 25).setVisible(close);
       const marker = this.allyMarkers.get(npc.id)!;
-      marker.setPosition(sprite.x, sprite.y - (close ? 34 : 25)).setVisible(!!marker.getData("ally"));
+      marker.setPosition(sprite.x, sprite.y - (close ? 38 : 25)).setVisible(!!marker.getData("ally"));
       // Tributes looking for allies make their offer when the player comes close.
       if (close && this.d.offerers.includes(npc.id) && !this.offered.has(npc.id)) {
         this.offered.add(npc.id);
@@ -361,13 +355,7 @@ export class TrainingScene extends Phaser.Scene {
           g.lineStyle(2, 0xf8f4e8, 0.8).strokeRect(px(x) + 10, px(y) + 14, px(w) - 20, px(h) - 22);
           break;
       }
-      this.add
-        .text(px(s.sign.x), px(s.sign.y), s.name.toUpperCase(), pixelText(f, 6, "#f8f4e8"))
-        .setOrigin(0.5, 0)
-        .setBackgroundColor("#1d1621")
-        .setPadding(3, 2, 3, 2)
-        .setAlpha(0.9)
-        .setDepth(9000);
+      worldLabel(this, f, px(s.sign.x), px(s.sign.y), s.name.toUpperCase(), { wrap: px(s.area.w) - 16 }).setOrigin(0.5, 0).setDepth(9000);
     }
   }
 

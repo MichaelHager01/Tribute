@@ -6,6 +6,7 @@ import { animateCharacter, ensureCharacterTexture, facing } from "@/game/render/
 import { paintArena, waterColor } from "@/game/render/arena-painter";
 import type { Outfit } from "@/game/render/tribute-sprite";
 import { FixedStepLoop } from "@/game/sim/loop";
+import { worldLabel } from "./shared";
 import {
   aliveCount,
   type ArenaEvent,
@@ -143,12 +144,12 @@ export class ArenaScene extends Phaser.Scene {
       if (e.allied) {
         this.allyMarkers.set(
           e.id,
-          this.add.text(0, 0, "♦", { fontFamily: data.fontFamily, fontSize: "8px", color: "#5fd38d", resolution: 4 }).setOrigin(0.5, 1).setStroke("#1d1621", 3).setDepth(6000),
+          worldLabel(this, data.fontFamily, 0, 0, "♦", { color: "#5fd38d", style: "outline", resolution: PLAY_ZOOM }).setOrigin(0.5, 1).setDepth(6000),
         );
       }
     }
     this.fx = this.add.graphics().setDepth(5000);
-    this.marker = this.add.text(0, 0, "▼", { fontFamily: data.fontFamily, fontSize: "8px", color: "#f2c94c", resolution: 4 }).setOrigin(0.5, 1).setStroke("#1d1621", 3).setDepth(6000);
+    this.marker = worldLabel(this, data.fontFamily, 0, 0, "▼", { color: "#f2c94c", style: "outline", resolution: PLAY_ZOOM }).setOrigin(0.5, 1).setDepth(6000);
     this.night = this.add.rectangle(-2000, -2000, 8000, 8000, 0x0b1030, 0).setOrigin(0).setScrollFactor(0).setDepth(7000);
 
     const cam = this.cameras.main;
@@ -185,12 +186,9 @@ export class ArenaScene extends Phaser.Scene {
     cam.setZoom(plan.overview.zoom).centerOn(plan.overview.center.x, plan.overview.center.y);
     const font = this.d.fontFamily;
     const label = (text: string, world: { x: number; y: number }, color: string, pinColor: string) => {
-      const box = this.add
-        .text(world.x, world.y, text, { fontFamily: font, fontSize: "8px", color, backgroundColor: "#1d1621", padding: { x: 4, y: 3 }, resolution: 4 })
-        .setOrigin(0.5, 1)
-        .setDepth(8000)
-        .setAlpha(0);
-      const pin = this.add.text(world.x, world.y, "▼", { fontFamily: font, fontSize: "8px", color: pinColor, resolution: 4 }).setOrigin(0.5, 1).setStroke("#1d1621", 3).setDepth(8000).setAlpha(0);
+      // Scaled by 1/zoom in layoutPreviewLabels, so they always land on the canvas at 1:1.
+      const box = worldLabel(this, font, world.x, world.y, text, { color, resolution: LABEL_SCALE }).setOrigin(0.5, 1).setDepth(8000).setAlpha(0);
+      const pin = worldLabel(this, font, world.x, world.y, "▼", { color: pinColor, style: "outline", resolution: LABEL_SCALE }).setOrigin(0.5, 1).setDepth(8000).setAlpha(0);
       return { box, pin, world };
     };
     const labels = plan.landmarks.map((l) => label(l.label, l.world, "#f8f4e8", "#c9a54a"));

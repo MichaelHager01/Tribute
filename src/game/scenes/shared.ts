@@ -2,8 +2,47 @@ import * as Phaser from "phaser";
 
 export type TextStyle = Phaser.Types.GameObjects.Text.TextStyle;
 
-export function pixelText(fontFamily: string, size = 8, color = "#1d1621"): TextStyle {
-  return { fontFamily, fontSize: `${size}px`, color, lineSpacing: 4, resolution: 4 };
+/**
+ * Press Start 2P is drawn on an 8px grid, so sizes must be multiples of 8. `resolution` must equal the
+ * text's on-canvas scale (camera zoom × object scale): with `pixelArt` the texture is sampled
+ * nearest-neighbour, so any extra resolution is thrown away unevenly and the strokes break up.
+ */
+export function pixelText(fontFamily: string, size = 8, color = "#1d1621", resolution = 1): TextStyle {
+  return { fontFamily, fontSize: `${size}px`, color, lineSpacing: 4, resolution };
+}
+
+export type LabelOptions = {
+  color?: string;
+  size?: 8 | 16;
+  /** "plate" puts the text on a dark backing plate (signs, name tags); "outline" strokes it (floating glyphs). */
+  style?: "plate" | "outline";
+  /** On-canvas scale; defaults to the camera's current zoom. */
+  resolution?: number;
+  /** Wraps onto centred lines no wider than this. */
+  wrap?: number;
+};
+
+const INK = "#1d1621";
+
+/** A world-space label that stays crisp at the camera zoom: signs, name tags, markers. */
+export function worldLabel(
+  scene: Phaser.Scene,
+  fontFamily: string,
+  x: number,
+  y: number,
+  text: string,
+  { color = "#f8f4e8", size = 8, style = "plate", resolution, wrap }: LabelOptions = {},
+): Phaser.GameObjects.Text {
+  const res = Math.max(1, Math.round(resolution ?? scene.cameras.main.zoom));
+  const label = scene.add.text(Math.round(x), Math.round(y), text, {
+    ...pixelText(fontFamily, size, color, res),
+    lineSpacing: 2,
+    align: "center",
+    ...(wrap ? { wordWrap: { width: wrap, useAdvancedWrap: true } } : {}),
+  });
+  if (style === "plate") label.setBackgroundColor(`${INK}eb`).setPadding(4, 3, 4, 3);
+  else label.setStroke(INK, 3).setPadding(2, 2, 2, 2);
+  return label;
 }
 
 /** GBA-style dialogue box pinned to the bottom of the camera. */
