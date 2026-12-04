@@ -149,8 +149,8 @@ export class ArenaScene extends Phaser.Scene {
     }
     if (process.env.NODE_ENV !== "production") {
       // Dev-only handle for end-to-end tests (e.g. putting the player in the water). Stripped from production builds.
-      const w = window as unknown as { __tributeArena?: { state: ArenaState; map: ArenaMap } };
-      w.__tributeArena = { state: this.state, map: this.map };
+      const w = window as unknown as { __tributeArena?: { state: ArenaState; map: ArenaMap; findPath: typeof findPath } };
+      w.__tributeArena = { state: this.state, map: this.map, findPath };
       this.events.once("shutdown", () => delete w.__tributeArena);
     }
     this.paintMap();
@@ -191,11 +191,6 @@ export class ArenaScene extends Phaser.Scene {
     for (const key of ["keydown-SPACE", "keydown-ENTER", "keydown-ESC"]) kb.on(key, () => this.skipPreview());
     this.game.events.on("skip-preview", this.skipPreview, this);
     this.events.once("shutdown", () => this.game.events.off("skip-preview", this.skipPreview, this));
-
-    // Dev-only, read-only view of the running Games so browser tests can steer the player.
-    if (process.env.NODE_ENV !== "production") {
-      Object.assign(window, { __tributeArena: { map: this.map, state: () => this.state, findPath } });
-    }
 
     this.loop = new FixedStepLoop(() => this.tick());
     if (data.preview === false) this.beginLaunch();

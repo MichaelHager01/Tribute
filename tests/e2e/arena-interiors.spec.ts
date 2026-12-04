@@ -9,7 +9,7 @@ test.use({ video: SHOTS ? "on" : "off" });
 type Vec = { x: number; y: number };
 type Hook = {
   map: { rooms: { space: number; kind: string; spot: Vec }[]; spaces: Uint8Array; width: number };
-  state: () => { tributes: { isPlayer: boolean; alive: boolean; pos: Vec }[]; items: { kind: string; pos: Vec }[] };
+  state: { tributes: { isPlayer: boolean; alive: boolean; pos: Vec }[]; items: { kind: string; pos: Vec }[] };
   findPath: (map: unknown, from: Vec, to: Vec, budget?: number) => Vec[] | null;
 };
 declare global {
@@ -18,7 +18,7 @@ declare global {
   }
 }
 
-const playerPos = (page: Page) => page.evaluate(() => window.__tributeArena!.state().tributes.find((t) => t.isPlayer)!.pos);
+const playerPos = (page: Page) => page.evaluate(() => window.__tributeArena!.state.tributes.find((t) => t.isPlayer)!.pos);
 
 /** Steers the player along an A* path with the arrow keys, checking the real position as it goes. */
 async function walkTo(page: Page, target: Vec, timeoutMs = 25_000) {
@@ -38,7 +38,7 @@ async function walkTo(page: Page, target: Vec, timeoutMs = 25_000) {
   const plan = () =>
     page.evaluate(([x, y]) => {
       const a = window.__tributeArena!;
-      const p = a.state().tributes.find((t) => t.isPlayer)!;
+      const p = a.state.tributes.find((t) => t.isPlayer)!;
       return a.findPath(a.map, p.pos, { x, y }, 20_000) ?? [];
     }, [target.x, target.y] as const);
   let path = await plan();
@@ -88,8 +88,8 @@ test("medicine near the Cornucopia, and walking into the horn hides the player",
   const nearestKit = () =>
     page.evaluate(() => {
       const a = window.__tributeArena!;
-      const p = a.state().tributes.find((t) => t.isPlayer)!.pos;
-      const outside = a.state().items.filter((i) => i.kind === "medicine");
+      const p = a.state.tributes.find((t) => t.isPlayer)!.pos;
+      const outside = a.state.items.filter((i) => i.kind === "medicine");
       outside.sort((m, n) => Math.hypot(m.pos.x - p.x, m.pos.y - p.y) - Math.hypot(n.pos.x - p.x, n.pos.y - p.y));
       return outside[0]?.pos ?? null;
     });
@@ -134,7 +134,7 @@ test("medicine near the Cornucopia, and walking into the horn hides the player",
   if (SHOTS) {
     const cave = await page.evaluate(() => {
       const a = window.__tributeArena!;
-      const p = a.state().tributes.find((t) => t.isPlayer)!.pos;
+      const p = a.state.tributes.find((t) => t.isPlayer)!.pos;
       const caves = a.map.rooms.filter((r) => r.kind === "cave");
       caves.sort((m, n) => Math.hypot(m.spot.x - p.x, m.spot.y - p.y) - Math.hypot(n.spot.x - p.x, n.spot.y - p.y));
       return caves[0].spot;
