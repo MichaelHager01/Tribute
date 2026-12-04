@@ -23,16 +23,34 @@ export type ItemKind =
   | "medicine"
   | "bottle"
   | "rope"
-  | "sleeping_bag";
+  | "sleeping_bag"
+  | "fire_starter";
 
 /** What's inside one backpack, rolled per Games when the arena is set up. */
-export type PackContents = { food: number; bottle: boolean; rope: boolean; sleepingBag: boolean; knife: boolean; medicine: number; arrows: number };
+export type PackContents = { food: number; bottle: boolean; rope: boolean; sleepingBag: boolean; knife: boolean; medicine: number; arrows: number; fireStarter?: boolean };
 
 /**
  * Backpack odds, like Katniss's orange pack: always 1–3 rations; usually a water bottle, often rope
  * and a sleeping bag; now and then a knife, a medicine kit, or a handful of arrows.
  */
-export const PACK_ODDS = { food: [1, 3], bottle: 0.75, rope: 0.6, sleepingBag: 0.5, knife: 0.15, medicine: 0.12, arrows: 0.2, arrowCount: [3, 6] } as const;
+export const PACK_ODDS = { food: [1, 3], bottle: 0.75, rope: 0.6, sleepingBag: 0.5, knife: 0.15, medicine: 0.12, arrows: 0.2, arrowCount: [3, 6], fireStarter: 0.35 } as const;
+
+/** A fire starter lights this many campfires before it's used up. */
+export const FIRE_STARTER_USES = 3;
+/** Seconds to get a fire going, by fire-starting level 0–5. */
+export const FIRE_LIGHT_SECONDS = [8, 6.5, 5, 3.5, 2, 1] as const;
+/** Tiles from a lit campfire within which the night's cold can't reach a tribute. */
+export const FIRE_WARM_RADIUS = 2.5;
+/** Tiles from a lit campfire that its light reaches: anyone inside stands out and can't hide in cover. */
+export const FIRE_LIGHT_RADIUS = 4;
+/** How far away (tiles) a tribute standing in firelight can be seen at night (normally 5). */
+export const FIRELIGHT_SIGHT = 16;
+/** How far away (tiles) a campfire's glow is noticed at night, over the treetops. */
+export const FIRE_GLOW_SIGHT = 40;
+/** Extra HP per first-aid level when using medicine (40 at level 0, 90 at level 5). */
+export const FIRST_AID_BONUS = 10;
+
+export type Campfire = { id: number; pos: Vec2; litTick: number; ownerId: string };
 
 /** A water bottle holds three drinks; each restores this much thirst. It's filled at water with E. */
 export const BOTTLE_SIPS = 3;
@@ -134,6 +152,10 @@ export type ArenaTribute = {
   rest: number;
   /** Last tick another tribute hit this one. */
   hurtAt?: number;
+  /** Uses left on a fire starter (0 = none). */
+  fireStarter: number;
+  /** Getting a fire going: ticks left of `total`, at `pos`. */
+  lighting?: { left: number; total: number; pos: Vec2 };
   equipped: "melee" | "bow";
   skills: Partial<Record<SkillId, number>>;
   speed: number;
@@ -188,6 +210,8 @@ export type ArenaState = {
   tributes: ArenaTribute[];
   items: ArenaItem[];
   projectiles: Projectile[];
+  /** Lit campfires; they all burn out at dawn. */
+  fires: Campfire[];
   nextId: number;
   events: ArenaEvent[];
   winnerId?: string;
@@ -219,5 +243,7 @@ export type PlayerInput = {
   drink?: boolean;
   /** Lie down to sleep (night only), or wake up. */
   sleep?: boolean;
+  /** Light a campfire with the fire starter. */
+  fire?: boolean;
   equip?: "melee" | "bow";
 };

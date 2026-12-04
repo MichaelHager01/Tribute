@@ -3,7 +3,7 @@ import { getTrait } from "@/content/traits";
 import { Rng } from "../rng";
 import type { Vec2 } from "../state";
 import { type ArenaMap, walkableAt } from "./map";
-import { type ArenaItem, type ArenaState, type ArenaTribute, GONG_REACTION_TICKS, type ItemKind, PACK_ODDS, type PackContents, type Personality } from "./types";
+import { type ArenaItem, type ArenaState, type ArenaTribute, FIRE_STARTER_USES, GONG_REACTION_TICKS, type ItemKind, PACK_ODDS, type PackContents, type Personality } from "./types";
 
 export type Entrant = {
   id: string;
@@ -54,6 +54,7 @@ export function rollPack(rng: Rng): PackContents {
     knife: rng.chance(PACK_ODDS.knife),
     medicine: rng.chance(PACK_ODDS.medicine) ? 1 : 0,
     arrows: rng.chance(PACK_ODDS.arrows) ? rng.int(PACK_ODDS.arrowCount[0], PACK_ODDS.arrowCount[1]) : 0,
+    fireStarter: rng.chance(PACK_ODDS.fireStarter),
   };
 }
 
@@ -98,6 +99,7 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], op
       asleep: false,
       sleptTicks: 0,
       rest: 1,
+      fireStarter: 0,
       equipped: "melee",
       skills: stats.skills,
       speed: stats.speed,
@@ -140,6 +142,9 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], op
   for (let i = 0; i < inside; i++) add("medicine", hornFloor.splice(rng.int(0, hornFloor.length - 1), 1)[0]);
   for (let i = inside; i < 4; i++) add("medicine", spot(map, rng, map.center, 2.5, 6));
 
+  // Two fire starters at the mouth of the horn (placed from the pack stream so nothing else moves).
+  for (let i = 0; i < 2; i++) add("fire_starter", spot(map, packRng, mouth, 1, 3), FIRE_STARTER_USES);
+
   // Berries and the odd ration scattered through the woods.
   for (let i = 0; i < 55; i++) add("berries", spot(map, rng, map.center, 15, 48), 1);
   for (let i = 0; i < 8; i++) add("food", spot(map, rng, map.center, 16, 46), 1);
@@ -152,6 +157,7 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], op
     tributes,
     items,
     projectiles: [],
+    fires: [],
     nextId,
     events: [],
     safeRadius: Infinity,

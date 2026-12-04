@@ -158,7 +158,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
         </div>
         <p className="max-w-3xl text-xs text-muted-foreground" data-testid="arena-help">
           WASD move · Hold Shift run (uses stamina, no attacking) · Click/Space attack · 1 melee · 2 bow · E pick up, drink, fill bottle · R drink from bottle · Q eat · H use
-          medicine · C climb a tree / climb down · Z sleep (night only; wakes at dawn, if attacked, or on Z; up a tree it needs rope). A full night&apos;s sleep gives full
+          medicine · C climb a tree / climb down · F light a campfire (night, on dry ground; it keeps you warm but its light gives you away) · Z sleep (night only; wakes at dawn, if attacked, or on Z; up a tree it needs rope). A full night&apos;s sleep gives full
           stamina tomorrow, none gives half. Cold nights hurt unless you sleep in a sleeping bag. Water needs swimming skill: slow, no running or attacking, drains stamina, and at
           zero you drown until you reach land.
         </p>
@@ -201,6 +201,16 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
               {hud.allies > 0 && <p className="font-pixel mt-1 text-[8px] text-emerald-400">{hud.allies} {hud.allies === 1 ? "ally" : "allies"}</p>}
               {hud.closing && <p className="font-pixel mt-1 text-[8px] text-orange-400">Fire closing in</p>}
               {hud.coldArena && hud.night && <p className="font-pixel mt-1 text-[8px] text-sky-300">Cold night</p>}
+              {hud.warm && (
+                <p className="font-pixel mt-1 text-[8px] text-orange-300" data-testid="hud-warm">
+                  Warm by the fire
+                </p>
+              )}
+              {hud.inFirelight && hud.phase !== "over" && (
+                <p className="font-pixel mt-1 text-[8px] text-amber-300" data-testid="hud-firelight" title="Anyone can see you from far off, and cover won't hide you">
+                  In firelight · visible
+                </p>
+              )}
               {hud.rest < 100 && (
                 <p className="font-pixel mt-1 text-[8px] text-amber-300" data-testid="hud-rest" data-value={hud.rest}>
                   Tired · max stamina {hud.rest}%
@@ -217,6 +227,9 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
                 </span>
                 <span className={`px-2 py-0.5 ${hud.sleepingBag ? "text-indigo-200" : "opacity-40"}`} data-testid="hud-sleeping-bag" data-has={hud.sleepingBag}>
                   Sleeping bag
+                </span>
+                <span className={`px-2 py-0.5 ${hud.fireStarter > 0 ? "text-orange-200" : "opacity-40"}`} data-testid="hud-fire-starter" data-value={hud.fireStarter}>
+                  Fire starter {hud.fireStarter > 0 ? `×${hud.fireStarter}` : "–"}
                 </span>
               </div>
               <div className="flex gap-2">
@@ -255,6 +268,14 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
               </p>
             )}
             {hud.swimming && hud.phase !== "over" && <SwimStatus hud={hud} />}
+            {hud.lighting !== null && hud.phase !== "over" && (
+              <div className="pointer-events-none absolute bottom-24 left-1/2 w-40 -translate-x-1/2 rounded-sm bg-black/70 px-3 py-2" data-testid="hud-lighting">
+                <p className="font-pixel text-center text-[8px] text-orange-200">Lighting a fire…</p>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-[2px] bg-black/60">
+                  <div className="h-full bg-orange-400" style={{ width: `${Math.round(hud.lighting * 100)}%` }} />
+                </div>
+              </div>
+            )}
             {hud.tree && hud.tree.phase !== "top" && hud.phase !== "over" && (
               <div
                 className="pointer-events-none absolute bottom-24 left-1/2 w-40 -translate-x-1/2 rounded-sm bg-black/70 px-3 py-2"

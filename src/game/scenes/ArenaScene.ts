@@ -29,6 +29,9 @@ import {
   inCover,
   inWater,
   isDrowning,
+  isInFirelight,
+  warmedByFire,
+  FIRE_LIGHT_RADIUS,
   isFreezing,
   coldArena,
   staminaCap,
@@ -114,6 +117,14 @@ export type ArenaHud = {
   coldArena: boolean;
   /** Losing health to the cold right now. */
   freezing: boolean;
+  /** Uses left on the fire starter (0 = none). */
+  fireStarter: number;
+  /** 0–1 while getting a fire going. */
+  lighting: number | null;
+  /** Standing in a campfire's light: anyone can see you from far off, cover or not. */
+  inFirelight: boolean;
+  /** Close enough to a campfire to be kept warm. */
+  warm: boolean;
 };
 
 const COMBAT_TICKS = 10 * TICKS_PER_SECOND;
@@ -136,6 +147,8 @@ export class ArenaScene extends Phaser.Scene {
   private fx!: Phaser.GameObjects.Graphics;
   /** Footprints the player can read, from their tracking skill. */
   private prints!: Phaser.GameObjects.Graphics;
+  private glow!: Phaser.GameObjects.Graphics;
+  private flames!: Phaser.GameObjects.Graphics;
   private night!: Phaser.GameObjects.Rectangle;
   /** Dims the outside while the player is inside the Cornucopia or a cave. */
   private fog!: Phaser.GameObjects.Rectangle;
@@ -201,6 +214,9 @@ export class ArenaScene extends Phaser.Scene {
     this.fog = this.add.rectangle(0, 0, this.map.width * T, this.map.height * T, 0x05070c, 0.62).setOrigin(0).setDepth(-60).setVisible(false);
     this.marker = worldLabel(this, data.fontFamily, 0, 0, "▼", { color: "#f2c94c", style: "outline", resolution: PLAY_ZOOM }).setOrigin(0.5, 1).setDepth(6000);
     this.night = this.add.rectangle(-2000, -2000, 8000, 8000, 0x0b1030, 0).setOrigin(0).setScrollFactor(0).setDepth(7000);
+    // Campfires: the flames under the night, and an additive glow over it that lights them and their surroundings.
+    this.glow = this.add.graphics().setDepth(7001).setBlendMode(Phaser.BlendModes.ADD);
+    this.flames = this.add.graphics().setDepth(4500);
 
     const cam = this.cameras.main;
     cam.setBounds(0, 0, this.map.width * T, this.map.height * T);
@@ -215,6 +231,7 @@ export class ArenaScene extends Phaser.Scene {
     kb.on("keydown-C", () => (this.pending.climb = true));
     kb.on("keydown-R", () => (this.pending.drink = true));
     kb.on("keydown-Z", () => (this.pending.sleep = true));
+    kb.on("keydown-F", () => (this.pending.fire = true));
     kb.on("keydown-ONE", () => (this.pending.equip = "melee"));
     kb.on("keydown-TWO", () => (this.pending.equip = "bow"));
     kb.on("keydown-SPACE", () => (this.pending.attack = true));
@@ -368,7 +385,7 @@ export class ArenaScene extends Phaser.Scene {
     } else if (e.type === "warning" || e.type === "message") {
       this.game.events.emit("hud-message", e.text);
     } else if (e.type === "pickup" && e.tributeId === this.player().id) {
-      const label = e.kind === "arrows" ? `${e.amount} arrow${e.amount === 1 ? "" : "s"}` : e.kind === "sleeping_bag" ? "a sleeping bag" : e.kind === "bottle" ? "a water bottle" : e.kind;
+      const label = e.kind === "arrows" ? `${e.amount} arrow${e.amount === 1 ? "" : "s"}` : e.kind === "sleeping_bag" ? "a sleeping bag" : e.kind === "bottle" ? "a water bottle" : e.kind === "fire_starter" ? "a fire starter" : e.kind;
       this.game.events.emit("hud-message", `Picked up ${label}.`);
     }
   }
@@ -409,9 +426,11 @@ export class ArenaScene extends Phaser.Scene {
                   : "E: drink"
                 : p.alive && treeInReach(this.map, p.pos)
                   ? "C: climb"
-                  : null,
+                  : p.alive && p.fireStarter > 0 && isNight(this.state.tick) && !p.lighting && !warmedByFire(this.state, p.pos) && spaceAt(this.map, p.pos) === 0
+                    ? "F: light a fire"
+                    : null,
       closing: this.state.safeRadius < Infinity,
-      hidden: p.alive && (inCover(this.map, p.pos) || spaceAt(this.map, p.pos) > 0 || isInTree(p)),
+      hidden: p.alive && (spaceAt(this.map, p.pos) > 0 || isInTree(p) || (inCover(this.map, p.pos) && !isInFirelight(this.state, p.pos))),
       tree: (p.alive && p.tree && { phase: p.tree.phase, progress: climbProgress(p) }) || null,
       swimming: p.alive && inWater(this.map, p.pos),
       drowning: p.alive && isDrowning(this.map, p),
@@ -429,6 +448,10 @@ export class ArenaScene extends Phaser.Scene {
       rest: Math.round(p.rest * 100),
       coldArena: coldArena(this.map),
       freezing: p.alive && isFreezing(this.map, this.state, p),
+      fireStarter: p.fireStarter,
+      lighting: p.alive && p.lighting ? 1 - p.lighting.left / p.lighting.total : null,
+      inFirelight: p.alive && isInFirelight(this.state, p.pos),
+      warm: p.alive && warmedByFire(this.state, p.pos) && coldArena(this.map) && isNight(this.state.tick),
     };
   }
 
@@ -593,6 +616,47 @@ export class ArenaScene extends Phaser.Scene {
     let darkness = 0;
     if (tod >= DAYLIGHT_TICKS) darkness = Math.min(1, (tod - DAYLIGHT_TICKS) / fade, (DAY_TICKS - tod) / fade);
     this.night.setFillStyle(0x0b1030, darkness * 0.55);
+    this.drawFires(darkness);
+  }
+
+  /** Flickering campfires with a warm glow that reaches FIRE_LIGHT_RADIUS, plus sparks where someone is lighting one. */
+  private drawFires(darkness: number) {
+    this.glow.clear();
+    this.flames.clear();
+    const tick = this.state.tick;
+    for (const f of this.state.fires) {
+      const x = f.pos.x * T;
+      const y = f.pos.y * T;
+      const flicker = Math.sin(tick * 0.7 + f.id) * 0.5 + Math.sin(tick * 1.9 + f.id * 3) * 0.3;
+      const r = FIRE_LIGHT_RADIUS * T * (1 + flicker * 0.04);
+      const strength = 0.25 + darkness * 0.75;
+      // Many faint rings stack into a soft falloff, warm at the edge and bright near the flames.
+      for (let i = 16; i >= 1; i--) this.glow.fillStyle(i > 8 ? 0xb8521c : 0xff8a2a, 0.035 * strength).fillCircle(x, y, (r * i) / 16);
+      for (let i = 4; i >= 1; i--) this.glow.fillStyle(0xffc46b, 0.06 * strength).fillCircle(x, y, T * (0.3 * i + flicker * 0.05));
+      // Logs, then three tongues of flame that rise and fall out of step.
+      this.flames.fillStyle(0x5a3a22, 1).fillRect(x - 6, y + 2, 12, 3).fillStyle(0x7a5232, 1).fillRect(x - 4, y + 1, 8, 2);
+      const tongues = [
+        [-3, 0xd9481f, 6],
+        [3, 0xd9481f, 5],
+        [0, 0xf6a623, 8],
+      ] as const;
+      for (const [dx, color, h] of tongues) {
+        const hh = h + Math.sin(tick * 0.9 + dx + f.id) * 2;
+        this.flames.fillStyle(color, 1).fillTriangle(x + dx - 3, y + 2, x + dx + 3, y + 2, x + dx + Math.sin(tick * 0.5 + dx) * 1.2, y + 2 - hh);
+      }
+      this.flames.fillStyle(0xfff1b8, 1).fillTriangle(x - 1.5, y + 2, x + 1.5, y + 2, x, y - 2 - Math.abs(flicker) * 2);
+    }
+    for (const t of this.state.tributes) {
+      if (!t.alive || !t.lighting) continue;
+      const s = this.sprites.get(t.id)!;
+      if (!s.visible) continue;
+      const done = 1 - t.lighting.left / t.lighting.total;
+      for (let i = 0; i < 3; i++) {
+        if ((tick + i * 3) % 7 > 3) continue;
+        this.flames.fillStyle(i === 1 ? 0xfff1b8 : 0xf6a623, 1).fillRect(s.x + 4 + i * 2 - 2, s.y - 2 - ((tick + i * 5) % 6), 1, 1);
+      }
+      this.glow.fillStyle(0xff9a3c, 0.1 + done * 0.25).fillCircle(s.x + 5, s.y - 1, 4 + done * 8);
+    }
   }
 
   private paintMap() {
@@ -635,6 +699,9 @@ export class ArenaScene extends Phaser.Scene {
       g.lineStyle(1, hex("#7a5a38")).strokeCircle(6, 6, 1.5).lineBetween(9, 8, 11, 11);
     });
     draw("sleeping_bag", (g) => g.fillStyle(hex("#3d5a80")).fillRoundedRect(1, 4, 10, 6, 3).fillStyle(hex("#98c1d9")).fillRect(3, 5, 1, 4).fillRect(7, 5, 1, 4));
+    draw("fire_starter", (g) =>
+      g.fillStyle(hex("#6b6f76")).fillRect(2, 4, 5, 6).fillStyle(hex("#a9adb4")).fillRect(3, 5, 3, 1).fillStyle(hex("#7a5a38")).fillRect(7, 3, 2, 7).fillStyle(hex("#f6a623")).fillRect(9, 2, 1, 1).fillRect(10, 4, 1, 1),
+    );
     draw("backpack", (g) => g.fillStyle(hex("#c75b2b")).fillRoundedRect(2, 2, 8, 9, 2).fillStyle(hex("#8a3b1c")).fillRect(3, 6, 6, 1).fillRect(5, 2, 2, 2));
   }
 }

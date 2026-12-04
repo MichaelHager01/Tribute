@@ -3,6 +3,7 @@ import type { Vec2 } from "../state";
 import { BIOMES } from "./biomes";
 import { type ArenaMap, inCover, inWater, isWalkable, nearWater, Tile, tileAt, walkableAt } from "./map";
 import { findPath, lineOfSight, nearestWalkable } from "./pathfinding";
+import { fireLightTicks, isInFirelight, medicineHeal, warmedByFire } from "./fire";
 import { hiddenTribute, perceives, roomAt, spaceAt, spotRange } from "./perception";
 import { followTrail, updateFootprints } from "./tracking";
 import { advanceClimb, FALL_DAMAGE_SHARE, isClimbing, isInTree, leaveTree, sameTree, startClimb, startDescent, treeInReach, treeOf, underCanopy } from "./trees";
@@ -21,9 +22,10 @@ import {
   DAY_TICKS,
   DAYLIGHT_TICKS,
   DROWN_DAMAGE,
+  FIRE_GLOW_SIGHT,
+  FIRE_STARTER_USES,
   FULL_SLEEP_TICKS,
   type ItemKind,
-  MEDICINE_HEAL,
   MELEE,
   MIN_REST,
   type PlayerInput,
@@ -114,8 +116,8 @@ export function coldArena(map: ArenaMap): boolean {
 }
 
 /** Losing health to the cold right now: a cold arena at night, unless asleep in a sleeping bag. */
-export function isFreezing(map: ArenaMap, state: Pick<ArenaState, "tick" | "phase">, t: Pick<ArenaTribute, "asleep" | "sleepingBag">): boolean {
-  return state.phase === "running" && coldArena(map) && isNight(state.tick) && !(t.asleep && t.sleepingBag);
+export function isFreezing(map: ArenaMap, state: Pick<ArenaState, "tick" | "phase" | "fires">, t: Pick<ArenaTribute, "asleep" | "sleepingBag" | "pos">): boolean {
+  return state.phase === "running" && coldArena(map) && isNight(state.tick) && !(t.asleep && t.sleepingBag) && !warmedByFire(state, t.pos);
 }
 
 /** True while a tribute is in the water with no stamina left: losing health until they reach land. */
@@ -148,6 +150,10 @@ function speedOf(map: ArenaMap, t: ArenaTribute): number {
 
 function damage(state: ArenaState, target: ArenaTribute, amount: number, attacker?: ArenaTribute) {
   if (!target.alive) return;
+  if (attacker && target.lighting) {
+    target.lighting = undefined;
+    if (target.isPlayer) state.events.push({ type: "message", text: "The fire you were lighting goes out." });
+  }
   if (attacker && target.asleep) {
     amount *= SLEEP_HIT_BONUS;
     wake(state, target, "You wake to a blow!");
@@ -205,7 +211,9 @@ function kill(state: ArenaState, t: ArenaTribute, cause: string, killer?: ArenaT
   if (t.hasBottle) drop(state, t, "bottle", t.water);
   if (t.rope) drop(state, t, "rope");
   if (t.sleepingBag) drop(state, t, "sleeping_bag");
+  if (t.fireStarter > 0) drop(state, t, "fire_starter", t.fireStarter);
   t.asleep = false;
+  t.lighting = undefined;
   state.events.push({ type: "cannon", tributeId: t.id, name: t.name, district: t.district, cause, killerId: killer?.id });
 }
 
@@ -296,6 +304,11 @@ function openPack(state: ArenaState, t: ArenaTribute, item: ArenaItem): string {
     if (MELEE.knife.rank > MELEE[t.melee].rank) t.melee = "knife";
     else spill.push("knife");
   }
+  if (c.fireStarter) {
+    found.push("a fire starter");
+    if (t.fireStarter > 0) spill.push("fire_starter");
+    else t.fireStarter = FIRE_STARTER_USES;
+  }
   if (c.medicine > 0) {
     found.push("a medicine kit");
     t.medicine += c.medicine;
@@ -304,7 +317,7 @@ function openPack(state: ArenaState, t: ArenaTribute, item: ArenaItem): string {
     found.push(`${c.arrows} arrows`);
     t.arrows += c.arrows;
   }
-  for (const kind of spill) drop(state, t, kind, 0);
+  for (const kind of spill) drop(state, t, kind, kind === "fire_starter" ? FIRE_STARTER_USES : 0);
   return `Backpack: ${found.join(", ")}.`;
 }
 
@@ -344,6 +357,10 @@ function pickUp(state: ArenaState, t: ArenaTribute, item: ArenaItem): boolean {
       if (t.sleepingBag) return false;
       t.sleepingBag = true;
       break;
+    case "fire_starter":
+      if (t.fireStarter > 0) return false;
+      t.fireStarter = item.amount;
+      break;
     default:
       if (MELEE[item.kind].rank <= MELEE[t.melee].rank && t.melee !== "none") return false;
       if (t.melee !== "none") drop(state, t, t.melee);
@@ -373,7 +390,8 @@ function wantsItem(t: ArenaTribute, i: ArenaItem): boolean {
   if (i.kind === "arrows") return t.hasBow || t.arrows < 6;
   if (i.kind === "food") return true;
   // Packs are closed until opened: worth grabbing while missing any of the usual gear or short on food.
-  if (i.kind === "backpack") return !t.hasBottle || !t.rope || !t.sleepingBag || t.food < 2;
+  if (i.kind === "backpack") return !t.hasBottle || !t.rope || !t.sleepingBag || t.fireStarter === 0 || t.food < 2;
+  if (i.kind === "fire_starter") return t.fireStarter === 0;
   if (i.kind === "bottle") return !t.hasBottle;
   if (i.kind === "rope") return !t.rope;
   if (i.kind === "sleeping_bag") return !t.sleepingBag;
@@ -382,12 +400,43 @@ function wantsItem(t: ArenaTribute, i: ArenaItem): boolean {
   return MELEE[i.kind].rank > MELEE[t.melee].rank;
 }
 
-/** Uses one medicine kit: +MEDICINE_HEAL HP. Fails when there's no kit or nothing to heal. */
-function applyMedicine(t: ArenaTribute): boolean {
-  if (t.medicine <= 0 || t.hp >= t.maxHp) return false;
+/** Uses one medicine kit (more with first aid). Returns the HP actually healed, or 0 with no kit or nothing to heal. */
+function applyMedicine(t: ArenaTribute): number {
+  if (t.medicine <= 0 || t.hp >= t.maxHp) return 0;
   t.medicine--;
-  t.hp = Math.min(t.maxHp, t.hp + MEDICINE_HEAL);
-  return true;
+  const before = t.hp;
+  t.hp = Math.min(t.maxHp, t.hp + medicineHeal(t));
+  return t.hp - before;
+}
+
+/** Why a tribute can't light a campfire right now, or null if they can. */
+function fireBlocker(map: ArenaMap, state: ArenaState, t: ArenaTribute): string | null {
+  if (t.fireStarter <= 0) return "You have no fire starter.";
+  if (state.phase !== "running" || !isNight(state.tick)) return "Save your fire starter for the night.";
+  if (t.tree) return "You can't light a fire up a tree.";
+  if (inWater(map, t.pos) || !walkableAt(map, t.pos.x, t.pos.y)) return "You need dry ground for a fire.";
+  if (spaceAt(map, t.pos) !== 0) return "Not in here: the smoke would choke you.";
+  if (warmedByFire(state, t.pos)) return "There's already a fire here.";
+  return null;
+}
+
+function startLighting(t: ArenaTribute) {
+  const total = fireLightTicks(t.skills.fire_starting ?? 0);
+  t.lighting = { left: total, total, pos: { ...t.pos } };
+  t.moving = false;
+  t.sprinting = false;
+}
+
+/** One tick of getting a fire going; on the last one the campfire is lit and a use is spent. */
+function advanceLighting(state: ArenaState, t: ArenaTribute) {
+  const l = t.lighting!;
+  t.moving = false;
+  t.sprinting = false;
+  if (--l.left > 0) return;
+  t.lighting = undefined;
+  t.fireStarter--;
+  state.fires.push({ id: state.nextId++, pos: { ...l.pos }, litTick: state.tick, ownerId: t.id });
+  if (t.isPlayer) state.events.push({ type: "message", text: `The fire catches. It will burn until dawn. Fire starter: ${t.fireStarter} use${t.fireStarter === 1 ? "" : "s"} left.` });
 }
 
 /** One drink from the water bottle. */
@@ -596,6 +645,19 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   }
   t.ai.targetId = undefined;
 
+  // A campfire's glow carries over the treetops: hunters out at night go and see who's there.
+  if (night && !converge && !t.allied && (personality === "career" || t.ai.nightOwl)) {
+    let glow: Vec2 | undefined;
+    for (const f of state.fires) {
+      if (f.ownerId === t.id || dist(t.pos, f.pos) > FIRE_GLOW_SIGHT) continue;
+      if (!glow || dist(t.pos, f.pos) < dist(t.pos, glow)) glow = f.pos;
+    }
+    if (glow && dist(t.pos, glow) > 3) {
+      if (t.ai.goal && dist(t.ai.goal, glow) < 3 && t.ai.path.length > 0) return;
+      return setGoal(map, t, glow, "hunt");
+    }
+  }
+
   // Trackers who want a fight follow fresh footprints to prey they can't see yet.
   if (aggressive && (armed || converge) && !bloodbath && (t.skills.tracking ?? 0) >= 1 && !t.allied) {
     const trail = followTrail(map, state, t, (id) => {
@@ -640,14 +702,20 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
 
   // Night: most bed down somewhere hidden; night owls stay up to hunt and pay for it tomorrow.
   if (night && !converge && !t.ai.nightOwl && t.thirst > 30 && t.hunger > 20 && !sleepBlocker(map, state, t) && !(nearest && dist(t.pos, nearest.pos) < 5)) {
-    // With rope and some climbing skill, the safest bed is up a tree.
-    const treeBed = t.rope && (t.skills.climbing ?? 0) >= 1;
+    // No sleeping bag on a cold night: a campfire if they have a fire starter, light or not.
+    const needFire = coldArena(map) && !t.sleepingBag && t.fireStarter > 0;
+    const bedDown = () => {
+      if (needFire && !fireBlocker(map, state, t)) return startLighting(t);
+      fallAsleep(t);
+    };
+    // With rope and some climbing skill, the safest bed is up a tree (unless they need a fire).
+    const treeBed = t.rope && (t.skills.climbing ?? 0) >= 1 && !needFire;
     if (treeBed && climbAndStay(map, rng, t, state.tick, 90, 120)) return;
     const hidden = inCover(map, t.pos) || roomAt(map, t.pos)?.kind === "cave";
-    if (hidden || (t.ai.goalKind === "sleep" && t.ai.path.length === 0)) return fallAsleep(t);
+    if (hidden || (t.ai.goalKind === "sleep" && t.ai.path.length === 0)) return bedDown();
     if (t.ai.goalKind !== "sleep") {
       const spot = nearestHideout(map, t.pos, 12, treeBed);
-      if (!spot) return fallAsleep(t);
+      if (!spot) return bedDown();
       return setGoal(map, t, spot, "sleep");
     }
     return;
@@ -863,8 +931,18 @@ function drivePlayer(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute
     else if (t.sprinting) state.events.push({ type: "message", text: "You can't attack while running." });
   }
   if (input.eat && !eat(t)) state.events.push({ type: "message", text: t.food > 0 ? "You're not hungry." : "You have no food." });
+  if (input.fire && !t.lighting) {
+    const blocker = fireBlocker(map, state, t);
+    if (blocker) state.events.push({ type: "message", text: blocker });
+    else {
+      startLighting(t);
+      state.events.push({ type: "message", text: "You crouch and strike the fire starter…" });
+      return;
+    }
+  }
   if (input.heal) {
-    if (applyMedicine(t)) state.events.push({ type: "message", text: `You patch yourself up. +${MEDICINE_HEAL} health.` });
+    const healed = applyMedicine(t);
+    if (healed > 0) state.events.push({ type: "message", text: `You patch yourself up. +${Math.round(healed)} health.` });
     else state.events.push({ type: "message", text: t.medicine > 0 ? "You're not hurt." : "You have no medicine." });
   }
   if (input.drink) {
@@ -934,6 +1012,8 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
       }
       t.asleep = false;
     }
+    if (state.fires.length > 0) state.events.push({ type: "message", text: "Dawn. The campfires burn down to ash." });
+    state.fires = [];
   }
 
   for (const t of state.tributes) {
@@ -944,9 +1024,14 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
     const climb = advanceClimb(t);
     if (climb === "fell") fall(state, t);
     if (!t.alive) continue;
+    if (t.lighting && t.isPlayer && (Math.hypot(input.move?.x ?? 0, input.move?.y ?? 0) > 0 || input.fire)) {
+      t.lighting = undefined;
+      state.events.push({ type: "message", text: "You stop lighting the fire." });
+    }
     if (climb === "busy") {
       // Climbing takes both hands: nothing else until they're up or down.
-    } else if (t.isPlayer) drivePlayer(map, state, rng, t, input);
+    } else if (t.lighting) advanceLighting(state, t);
+    else if (t.isPlayer) drivePlayer(map, state, rng, t, input);
     else if (t.asleep) t.moving = false;
     else if (state.phase === "running" && !state.fast) {
       if (--t.ai.thinkIn <= 0) {
@@ -1083,7 +1168,7 @@ export function sendGift(state: ArenaState, tributeId: string, gift: MentorGift)
   if (!t?.alive || state.phase === "over") return false;
   if (gift === "food") t.food += 2;
   else if (gift === "water") t.thirst = 100;
-  else if (gift === "medicine") t.hp = Math.min(t.maxHp, t.hp + MEDICINE_HEAL);
+  else if (gift === "medicine") t.hp = Math.min(t.maxHp, t.hp + medicineHeal(t));
   else if (!t.hasBow && (t.skills.archery ?? 0) >= 2) {
     t.hasBow = true;
     t.arrows += 8;

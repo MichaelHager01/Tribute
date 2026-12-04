@@ -51,4 +51,5 @@ export {
   type GamesResult,
   type MentorGift,
 } from "./step";
+export { fireLightTicks, isInFirelight, medicineHeal, warmedByFire } from "./fire";
 export * from "./types";

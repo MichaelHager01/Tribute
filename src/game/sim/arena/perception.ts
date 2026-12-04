@@ -2,7 +2,8 @@ import type { Vec2 } from "../state";
 import { type ArenaMap, inCover, type Room } from "./map";
 import { lineOfSight } from "./pathfinding";
 import { isInTree, sameTree, treeOf, underCanopy } from "./trees";
-import type { ArenaState, ArenaTribute } from "./types";
+import { isInFirelight } from "./fire";
+import { type ArenaState, type ArenaTribute, FIRELIGHT_SIGHT } from "./types";
 
 /** How many tiles away (in any direction, diagonals included) a tribute in cover can still be seen from. */
 export const COVER_SIGHT_TILES = 1;
@@ -41,19 +42,17 @@ export const CAMO_DEEP_COVER = 4;
 
 const camouflage = (t: Seen) => Math.max(0, Math.min(5, Math.round(t.skills?.camouflage ?? 0)));
 
-/**
- * The single place light overrides camouflage and cover: a tribute standing in a campfire's glow
- * is exposed. Campfires plug their check in here; until then nothing is lit.
- */
+/** The single place light overrides camouflage and cover: a tribute standing in a campfire's glow is exposed. */
 export function exposedByFirelight(state: ArenaState | undefined, pos: Vec2): boolean {
-  void state;
-  void pos;
-  return false;
+  return !!state && isInFirelight(state, pos);
 }
 
-/** How far away `target` can be spotted by a viewer with `vision` tiles of sight: shorter the better their camouflage. */
+/**
+ * How far away `target` can be spotted by a viewer with `vision` tiles of sight: shorter the better
+ * their camouflage, and at least FIRELIGHT_SIGHT tiles for anyone standing in firelight.
+ */
 export function spotRange(target: Seen, vision: number, state?: ArenaState): number {
-  if (exposedByFirelight(state, target.pos)) return vision;
+  if (exposedByFirelight(state, target.pos)) return Math.max(vision, FIRELIGHT_SIGHT);
   return vision * (1 - CAMO_RANGE_PER_STAR * camouflage(target));
 }
 

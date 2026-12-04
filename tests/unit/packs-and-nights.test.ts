@@ -189,7 +189,7 @@ describe("computer tributes and backpacks", () => {
     const { map, s } = running([entrant("p", true), entrant("geared", false), entrant("bare", false)]);
     const [p, geared, bare] = s.tributes;
     p.pos = { x: 2.5, y: 17.5 };
-    Object.assign(geared, { hasBottle: true, rope: true, sleepingBag: true, food: 3, pos: { x: 20.5, y: 4.5 } });
+    Object.assign(geared, { hasBottle: true, rope: true, sleepingBag: true, fireStarter: 3, food: 3, pos: { x: 20.5, y: 4.5 } });
     bare.pos = { x: 20.5, y: 16.5 };
     for (const t of [geared, bare]) t.ai.thinkIn = 1e9;
     s.items.push({ id: 901, kind: "backpack", pos: { ...geared.pos }, amount: 1, contents: FULL_PACK });
