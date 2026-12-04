@@ -2,7 +2,8 @@ import { Rng } from "../rng";
 import type { Vec2 } from "../state";
 import { type ArenaMap, inWater, isPassable, nearWater, Tile, tileAt, walkableAt } from "./map";
 import { findPath, lineOfSight, nearestWalkable } from "./pathfinding";
-import { canSee, hiddenFrom, roomAt, spaceAt } from "./perception";
+import { hiddenTribute, perceives, roomAt, spaceAt } from "./perception";
+import { advanceClimb, FALL_DAMAGE_SHARE, isClimbing, isInTree, leaveTree, sameTree, startClimb, startDescent, treeOf, underCanopy } from "./trees";
 import {
   type ArenaItem,
   type ArenaState,
@@ -118,6 +119,14 @@ function damage(state: ArenaState, target: ArenaTribute, amount: number, attacke
   if (target.hp <= 0) kill(state, target, attacker ? `Killed by ${attacker.name}, District ${attacker.district}` : "Wounds", attacker);
 }
 
+/** Slipping off a tree (only tributes with no climbing skill): half of max health, so it can kill. */
+function fall(state: ArenaState, t: ArenaTribute) {
+  const hurt = t.maxHp * FALL_DAMAGE_SHARE;
+  if (t.isPlayer) state.events.push({ type: "message", text: `You lose your grip and fall! -${hurt} health.` });
+  if (t.hp <= hurt) kill(state, t, "Fell from a tree");
+  else damage(state, t, hurt);
+}
+
 function drop(state: ArenaState, t: ArenaTribute, kind: ArenaItem["kind"], amount = 1) {
   const a = (state.nextId * 2.399) % (Math.PI * 2);
   state.items.push({ id: state.nextId++, kind, pos: { x: t.pos.x + Math.cos(a) * 0.5, y: t.pos.y + Math.sin(a) * 0.5 }, amount });
@@ -134,6 +143,8 @@ function washAshore(map: ArenaMap, state: ArenaState) {
 
 function kill(state: ArenaState, t: ArenaTribute, cause: string, killer?: ArenaTribute) {
   if (!t.alive) return;
+  // A body in a tree drops to the foot of it, along with what it carried.
+  leaveTree(t);
   t.placement = aliveCount(state);
   t.alive = false;
   t.hp = 0;
@@ -157,8 +168,10 @@ function meleeAttack(state: ArenaState, rng: Rng, t: ArenaTribute) {
   let bestD = Infinity;
   for (const o of state.tributes) {
     if (o === t || !o.alive || allies(state, t, o)) continue;
+    // Melee needs both on the ground or both in the same tree.
+    if ((isInTree(t) || isInTree(o)) && !sameTree(t, o)) continue;
     const d = dist(t.pos, o.pos);
-    if (d <= w.reach + 0.3 && angleDiff(angleTo(t.pos, o.pos), t.angle) <= 1.05 && d < bestD) {
+    if (d <= w.reach + 0.3 && (d < 0.05 || angleDiff(angleTo(t.pos, o.pos), t.angle) <= 1.05) && d < bestD) {
       best = o;
       bestD = d;
     }
@@ -180,6 +193,7 @@ function shoot(state: ArenaState, rng: Rng, t: ArenaTribute) {
     vel: { x: Math.cos(a) * BOW.speed, y: Math.sin(a) * BOW.speed },
     ttl: BOW.ttl,
     damage: BOW.damage * (1 + 0.1 * archery),
+    ...(isInTree(t) ? { overTrees: true } : {}),
   });
 }
 
@@ -353,6 +367,7 @@ function randomGoal(map: ArenaMap, rng: Rng, around: Vec2, minR: number, maxR: n
 }
 
 function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
+  if (isClimbing(t)) return;
   // A mentor's advice changes how the mentee behaves: hunting plays like a Career, hiding like a loner.
   const directive = state.directives?.[t.id];
   const personality = directive === "hunt" ? "career" : directive === "hide" ? "loner" : t.ai.personality;
@@ -360,7 +375,7 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   const vision = night ? 5 : 9;
   const sinceStart = state.tick - COUNTDOWN_TICKS;
   const enemies = state.tributes.filter(
-    (o) => o !== t && o.alive && !allies(state, t, o) && canSee(map, t.pos, o.pos, vision),
+    (o) => o !== t && o.alive && !allies(state, t, o) && perceives(map, t, o, vision),
   );
   // Spread targets: someone already being hunted by others looks farther away than they are.
   const hunters = (o: ArenaTribute) => state.tributes.filter((x) => x !== t && x.alive && !x.isPlayer && x.ai.targetId === o.id).length;
@@ -372,16 +387,19 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   // Only fight back against whoever actually hit this tribute, and only for a while.
   const grudge = t.ai.attackedBy && state.tick - (t.ai.attackedAt ?? 0) < RETALIATE_TICKS ? t.ai.attackedBy : undefined;
   const retaliate = grudge
-    ? state.tributes.find((o) => o.id === grudge && o.alive && dist(t.pos, o.pos) < vision + 3 && !hiddenFrom(map, t.pos, o.pos))
+    ? state.tributes.find((o) => o.id === grudge && o.alive && dist(t.pos, o.pos) < vision + 3 && !hiddenTribute(map, t, o))
     : undefined;
 
   if (t.hunger < 55) eat(t);
   if (t.hp < 50) applyMedicine(t);
+  if (isInTree(t)) return thinkInTree(state, rng, t, enemies, converge);
 
   if (inWater(map, t.pos) && t.stamina < SWIM_TURN_BACK_STAMINA) return headForLand(map, t);
 
   // Flee when badly hurt.
   if (t.hp < 30 && nearest && dist(t.pos, nearest.pos) < 7 && !converge) {
+    // Up the nearest tree if there's one in reach; tributes who can't climb only rarely try.
+    if (((t.skills.climbing ?? 0) >= 1 || rng.chance(0.1)) && climbAndStay(map, rng, t, state.tick, 20, 60)) return;
     const away = angleTo(nearest.pos, t.pos);
     t.ai.targetId = undefined;
     return setGoal(map, t, randomGoal(map, rng, { x: t.pos.x + Math.cos(away) * 9, y: t.pos.y + Math.sin(away) * 9 }, 0, 3), "flee");
@@ -469,6 +487,9 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   const loot = nearestItem(state, t.pos, 8, (i) => wantsItem(t, i));
   if (loot && t.ai.goalKind !== "loot") return setGoal(map, t, loot.pos, "loot");
 
+  // Loners who can climb sometimes wait a while up a tree, hidden, shooting down if they have a bow.
+  if (!bloodbath && !converge && personality === "loner" && (t.skills.climbing ?? 0) >= 1 && rng.chance(0.2) && climbAndStay(map, rng, t, state.tick, 60, 120)) return;
+
   if (!t.ai.goal || t.ai.path.length === 0 || t.ai.goalKind === "flee" || t.ai.goalKind === "loot" || t.ai.goalKind === "food") {
     const goal =
       personality === "career"
@@ -480,14 +501,57 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   }
 }
 
+/** Climbs the tree in reach and plans to stay up for `min`–`max` seconds. */
+function climbAndStay(map: ArenaMap, rng: Rng, t: ArenaTribute, tick: number, min: number, max: number): boolean {
+  if (!startClimb(map, t, rng)) return false;
+  t.tree!.until = tick + rng.int(min, max) * 20;
+  t.ai.targetId = undefined;
+  t.ai.path = [];
+  return true;
+}
+
+/** Up a tree: fight anyone in the same tree, shoot down with a bow, otherwise stay hidden until it's safe. */
+function thinkInTree(state: ArenaState, rng: Rng, t: ArenaTribute, enemies: ArenaTribute[], converge: boolean) {
+  t.ai.path = [];
+  const climber = enemies.find((o) => sameTree(t, o));
+  const below = t.hasBow && t.arrows > 0 ? enemies.find((o) => dist(t.pos, o.pos) <= 9) : undefined;
+  const target = climber ?? below;
+  t.ai.targetId = target?.id;
+  if (target) return;
+  const threatened = enemies.some((o) => dist(t.pos, o.pos) < 10);
+  const needs = t.thirst < 30 || t.hunger < 25;
+  if (!converge && !needs && (threatened || t.hp < 60 || state.tick < (t.tree?.until ?? 0))) return;
+  startDescent(t, rng);
+}
+
 function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   t.sprinting = false;
+  if (isInTree(t)) {
+    const foe = t.ai.targetId ? state.tributes.find((o) => o.id === t.ai.targetId && o.alive) : undefined;
+    t.moving = false;
+    if (!foe || hiddenTribute(map, t, foe)) return;
+    t.angle = angleTo(t.pos, foe.pos);
+    t.equipped = sameTree(t, foe) || !(t.hasBow && t.arrows > 0) ? "melee" : "bow";
+    attack(map, state, rng, t);
+    return;
+  }
   if (inWater(map, t.pos) && t.stamina < SWIM_TURN_BACK_STAMINA && (t.ai.goalKind !== "land" || t.ai.path.length === 0)) headForLand(map, t);
   const target = t.ai.targetId ? state.tributes.find((o) => o.id === t.ai.targetId) : undefined;
-  if (target?.alive && hiddenFrom(map, t.pos, target.pos)) {
+  const perch = target?.alive ? treeOf(target) : undefined;
+  if (target?.alive && hiddenTribute(map, t, target)) {
     // Lost them in the cover: search where they were last seen.
     t.ai.targetId = undefined;
     setGoal(map, t, t.ai.goal ?? { ...target.pos }, "wander");
+  } else if (perch) {
+    // Their target is up a tree and they're right below it: shoot up, climb after them if they
+    // can, or wait them out under the canopy (like the Careers under Katniss's tree).
+    t.angle = angleTo(t.pos, target!.pos);
+    t.moving = false;
+    if (t.hasBow && t.arrows > 0) {
+      t.equipped = "bow";
+      attack(map, state, rng, t);
+    } else if ((t.skills.climbing ?? 0) >= 2 && underCanopy(t.pos, perch)) startClimb(map, t, rng, perch);
+    return;
   } else if (target?.alive) {
     const d = dist(t.pos, target.pos);
     t.angle = angleTo(t.pos, target.pos);
@@ -543,8 +607,13 @@ function drivePlayer(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute
   const mx = input.move?.x ?? 0;
   const my = input.move?.y ?? 0;
   const len = Math.hypot(mx, my);
-  t.sprinting = !!input.sprint && len > 0 && canRun(t) && !inWater(map, t.pos);
-  if (len > 0) {
+  t.sprinting = !!input.sprint && len > 0 && canRun(t) && !inWater(map, t.pos) && !t.tree;
+  if (input.climb && state.phase === "running") {
+    if (isInTree(t)) startDescent(t, rng);
+    else if (!startClimb(map, t, rng)) state.events.push({ type: "message", text: "There's no tree close enough to climb." });
+  }
+  if (t.tree) t.moving = false;
+  else if (len > 0) {
     const s = speedOf(map, t);
     const before = { ...t.pos };
     t.moving = move(map, t, (mx / len) * s, (my / len) * s);
@@ -568,7 +637,7 @@ function drivePlayer(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute
     if (applyMedicine(t)) state.events.push({ type: "message", text: `You patch yourself up. +${MEDICINE_HEAL} health.` });
     else state.events.push({ type: "message", text: t.medicine > 0 ? "You're not hurt." : "You have no medicine." });
   }
-  if (input.interact) {
+  if (input.interact && !t.tree) {
     const item = nearestItem(state, t.pos, PICKUP_REACH);
     if (item && pickUp(state, t, item)) return;
     if (item) state.events.push({ type: "message", text: "You already have something better." });
@@ -614,7 +683,12 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
     if (t.cooldown > 0) t.cooldown--;
     if (t.hurtTicks > 0) t.hurtTicks--;
 
-    if (t.isPlayer) drivePlayer(map, state, rng, t, input);
+    const climb = advanceClimb(t);
+    if (climb === "fell") fall(state, t);
+    if (!t.alive) continue;
+    if (climb === "busy") {
+      // Climbing takes both hands: nothing else until they're up or down.
+    } else if (t.isPlayer) drivePlayer(map, state, rng, t, input);
     else if (state.phase === "running" && !state.fast) {
       if (--t.ai.thinkIn <= 0) {
         t.ai.thinkIn = THINK_EVERY;
@@ -657,11 +731,14 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
       continue;
     }
     const owner = state.tributes.find((t) => t.id === p.ownerId);
-    const hit = state.tributes.find((t) => t.alive && t.id !== p.ownerId && dist(t.pos, p.pos) < 0.45 && !(owner && allies(state, owner, t)));
+    // Someone up a tree can only be hit by those who can see them: right below it or in the same tree.
+    const hit = state.tributes.find(
+      (t) => t.alive && t.id !== p.ownerId && dist(t.pos, p.pos) < (isInTree(t) ? 0.75 : 0.45) && !(owner && allies(state, owner, t)) && (!isInTree(t) || (!!owner && !hiddenTribute(map, owner, t))),
+    );
     if (hit) {
       damage(state, hit, p.damage * rng.range(0.85, 1.15), owner);
       p.ttl = -1;
-    } else if (p.ttl <= 0 || (!walkableAt(map, p.pos.x, p.pos.y) && tileAt(map, p.pos.x, p.pos.y) !== Tile.Water)) {
+    } else if (p.ttl <= 0 || (!walkableAt(map, p.pos.x, p.pos.y) && tileAt(map, p.pos.x, p.pos.y) !== Tile.Water && !(p.overTrees && tileAt(map, p.pos.x, p.pos.y) === Tile.Tree))) {
       if (walkableAt(map, p.pos.x - p.vel.x, p.pos.y - p.vel.y)) {
         state.items.push({ id: state.nextId++, kind: "arrows", pos: { x: p.pos.x - p.vel.x, y: p.pos.y - p.vel.y }, amount: 1 });
       }

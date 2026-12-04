@@ -3,7 +3,7 @@ import type { Appearance } from "@/content/appearance";
 import { arenaMapFor } from "@/game/arenas/layout";
 import { type ArenaPreviewPlan, arenaPreviewPlan, PREVIEW_TIMING, previewCameraAt } from "@/game/arenas/preview";
 import { animateCharacter, ensureCharacterTexture, facing } from "@/game/render/phaser-textures";
-import { paintArena, paintInterior, waterColor } from "@/game/render/arena-painter";
+import { canopyColors, paintArena, paintInterior, waterColor } from "@/game/render/arena-painter";
 import type { Outfit } from "@/game/render/tribute-sprite";
 import { FixedStepLoop } from "@/game/sim/loop";
 import { worldLabel } from "./shared";
@@ -19,7 +19,11 @@ import {
   DAYLIGHT_TICKS,
   type Entrant,
   findPath,
-  hiddenFrom,
+  climbProgress,
+  hiddenTribute,
+  isClimbing,
+  isInTree,
+  treeInReach,
   inCover,
   inWater,
   isDrowning,
@@ -87,6 +91,8 @@ export type ArenaHud = {
   /** The interior the player is in, if any. */
   inside: "cornucopia" | "cave" | null;
   medicine: number;
+  /** Climbing (with how far up, 0–1), sitting at the top of a tree, or coming down. */
+  tree: { phase: "up" | "top" | "down"; progress: number } | null;
 };
 
 const COMBAT_TICKS = 10 * TICKS_PER_SECOND;
@@ -181,6 +187,7 @@ export class ArenaScene extends Phaser.Scene {
     kb.on("keydown-E", () => (this.pending.interact = true));
     kb.on("keydown-Q", () => (this.pending.eat = true));
     kb.on("keydown-H", () => (this.pending.heal = true));
+    kb.on("keydown-C", () => (this.pending.climb = true));
     kb.on("keydown-ONE", () => (this.pending.equip = "melee"));
     kb.on("keydown-TWO", () => (this.pending.equip = "bow"));
     kb.on("keydown-SPACE", () => (this.pending.attack = true));
@@ -329,7 +336,7 @@ export class ArenaScene extends Phaser.Scene {
       this.game.events.emit("cannon", { name: e.name, district: e.district, cause: e.cause, isPlayer: e.tributeId === this.player().id });
     } else if (e.type === "swing") {
       const t = this.state.tributes.find((x) => x.id === e.tributeId)!;
-      if (!t.isPlayer && hiddenFrom(this.map, this.player().pos, t.pos)) return;
+      if (!t.isPlayer && hiddenTribute(this.map, this.player(), t)) return;
       this.swings.push({ x: t.pos.x * T, y: t.pos.y * T - 8, angle: e.angle, life: 6 });
     } else if (e.type === "warning" || e.type === "message") {
       this.game.events.emit("hud-message", e.text);
@@ -360,9 +367,20 @@ export class ArenaScene extends Phaser.Scene {
       food: p.food,
       equipped: p.equipped,
       kills: p.kills,
-      hint: near ? "E: pick up" : nearWater(this.map, p.pos) && p.thirst < 100 ? "E: drink" : null,
+      hint: isInTree(p)
+        ? "C: climb down"
+        : p.tree
+          ? null
+          : near
+            ? "E: pick up"
+            : nearWater(this.map, p.pos) && p.thirst < 100
+              ? "E: drink"
+              : p.alive && treeInReach(this.map, p.pos)
+                ? "C: climb"
+                : null,
       closing: this.state.safeRadius < Infinity,
-      hidden: p.alive && (inCover(this.map, p.pos) || spaceAt(this.map, p.pos) > 0),
+      hidden: p.alive && (inCover(this.map, p.pos) || spaceAt(this.map, p.pos) > 0 || isInTree(p)),
+      tree: (p.alive && p.tree && { phase: p.tree.phase, progress: climbProgress(p) }) || null,
       swimming: p.alive && inWater(this.map, p.pos),
       drowning: p.alive && isDrowning(this.map, p),
       sinceGong: (this.state.tick - COUNTDOWN_TICKS) / TICKS_PER_SECOND,
@@ -404,14 +422,24 @@ export class ArenaScene extends Phaser.Scene {
     for (const t of this.state.tributes) {
       const s = this.sprites.get(t.id)!;
       // The player sees by the same cover rule as everyone else.
-      if (!t.alive || (!t.isPlayer && viewer.alive && hiddenFrom(this.map, viewer.pos, t.pos))) {
+      if (!t.alive || (!t.isPlayer && viewer.alive && hiddenTribute(this.map, viewer, t))) {
         s.setVisible(false);
         continue;
       }
-      s.setVisible(true).setAlpha(t.isPlayer && (inCover(this.map, t.pos) || here > 0) ? 0.6 : 1);
-      s.setPosition(Math.round(t.pos.x * T), Math.round(t.pos.y * T)).setDepth(t.pos.y * T);
-      const dir = facing(Math.cos(t.angle), Math.sin(t.angle));
-      animateCharacter(s, s.texture.key, dir, t.moving);
+      s.setVisible(true).setAlpha(t.isPlayer && (inCover(this.map, t.pos) || here > 0 || isInTree(t)) ? 0.6 : 1);
+      let x = t.pos.x * T;
+      let y = t.pos.y * T;
+      if (t.tree) {
+        // Climbing: slide from the trunk's foot up into the canopy, wobbling while hands are busy.
+        const up = climbProgress(t);
+        const top = { x: (t.tree.x + 0.5) * T, y: (t.tree.y + 0.5) * T - 5 };
+        x = t.tree.base.x * T + (top.x - t.tree.base.x * T) * up;
+        y = t.tree.base.y * T + (top.y - t.tree.base.y * T) * up;
+        if (isClimbing(t)) x += Math.sin(this.state.tick * 0.9) * 1.2;
+      }
+      s.setPosition(Math.round(x), Math.round(y)).setDepth(t.tree ? 4000 + y / 10 : t.pos.y * T);
+      const dir = isClimbing(t) ? "up" : facing(Math.cos(t.angle), Math.sin(t.angle));
+      animateCharacter(s, s.texture.key, dir, t.moving || isClimbing(t));
       if (t.hurtTicks > 0) s.setTint(0xff7070);
       else s.clearTint();
     }
@@ -451,6 +479,17 @@ export class ArenaScene extends Phaser.Scene {
       sw.life--;
     }
     this.swings = this.swings.filter((s) => s.life > 0);
+    // Up in a tree: leaves hide their legs.
+    const [leafDark, leafMid, leafLight] = canopyColors(this.map.biome).map(hex);
+    for (const t of this.state.tributes) {
+      const s = this.sprites.get(t.id)!;
+      if (!s.visible || !t.tree || climbProgress(t) < 0.6) continue;
+      const cx = s.x;
+      const cy = s.y - 3;
+      this.fx.fillStyle(leafDark, 1).fillCircle(cx - 6, cy, 6).fillCircle(cx + 6, cy, 6).fillCircle(cx, cy + 2, 7);
+      this.fx.fillStyle(leafMid, 1).fillCircle(cx - 5, cy - 1, 5).fillCircle(cx + 5, cy - 1, 5).fillCircle(cx, cy + 1, 5.5);
+      this.fx.fillStyle(leafLight, 1).fillCircle(cx - 6, cy - 3, 2).fillCircle(cx + 3, cy - 3, 2);
+    }
     // Swimmers sit low in the water: cover their legs and draw a ripple.
     for (const t of this.state.tributes) {
       const s = this.sprites.get(t.id)!;

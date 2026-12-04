@@ -15,6 +15,8 @@ export type BiomeRules = {
   stream: boolean;
   field: { rx: Range; ry: Range };
   coverPatches: Range;
+  /** Its Tree tiles are real trees a tribute can climb (not cacti or buildings). */
+  climbable: boolean;
   labels: { forest: string; lake: string; stream: string; field: string; cave: string };
 };
 
@@ -25,6 +27,7 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     stream: true,
     field: { rx: [10, 13], ry: [7, 9] },
     coverPatches: [7, 10],
+    climbable: true,
     labels: { forest: "Forest", lake: "Lake", stream: "Stream", field: "Grain field", cave: "Cave" },
   },
   pine: {
@@ -33,6 +36,7 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     stream: true,
     field: { rx: [8, 11], ry: [6, 8] },
     coverPatches: [6, 9],
+    climbable: true,
     labels: { forest: "Pine forest", lake: "Frozen lake", stream: "Creek", field: "Juniper scrub", cave: "Ice cave" },
   },
   desert: {
@@ -41,6 +45,7 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     stream: false,
     field: { rx: [8, 11], ry: [6, 8] },
     coverPatches: [5, 8],
+    climbable: false,
     labels: { forest: "Cactus flats", lake: "Oasis", stream: "", field: "Dry scrub", cave: "Sandstone cave" },
   },
   swamp: {
@@ -49,6 +54,7 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     stream: true,
     field: { rx: [9, 12], ry: [6, 8] },
     coverPatches: [9, 13],
+    climbable: true,
     labels: { forest: "Cypress grove", lake: "Black pond", stream: "Bayou", field: "Reed beds", cave: "Sunken cave" },
   },
   jungle: {
@@ -57,6 +63,7 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     stream: true,
     field: { rx: [8, 11], ry: [6, 8] },
     coverPatches: [10, 14],
+    climbable: true,
     labels: { forest: "Jungle", lake: "Lagoon", stream: "River", field: "Fern beds", cave: "Temple cave" },
   },
   city: {
@@ -65,6 +72,7 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     stream: true,
     field: { rx: [8, 11], ry: [6, 8] },
     coverPatches: [6, 9],
+    climbable: false,
     labels: { forest: "Ruins", lake: "Flooded crater", stream: "Canal", field: "Overgrown lot", cave: "Subway tunnel" },
   },
 };

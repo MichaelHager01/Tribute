@@ -57,6 +57,9 @@ export const RETALIATE_TICKS = 8 * 20;
 
 export const BOW = { damage: 24, speed: 0.75, ttl: 26, baseCooldown: 24, baseSpread: 0.26 } as const;
 
+/** Climbing a tree, sitting at the top, or coming down. `base` is the ground spot beside the trunk. */
+export type TreeClimb = { x: number; y: number; phase: "up" | "top" | "down"; left: number; total: number; base: Vec2; fallAt?: number; until?: number };
+
 export type Personality = "career" | "loner" | "survivalist" | "opportunist";
 
 export type ArenaTribute = {
@@ -84,6 +87,8 @@ export type ArenaTribute = {
   food: number;
   /** Medicine kits carried. */
   medicine: number;
+  /** Up (or on the way up or down) a tree. */
+  tree?: TreeClimb;
   equipped: "melee" | "bow";
   skills: Partial<Record<SkillId, number>>;
   speed: number;
@@ -114,7 +119,8 @@ export type ArenaTribute = {
 
 export type ArenaItem = { id: number; kind: ItemKind; pos: Vec2; amount: number };
 
-export type Projectile = { id: number; ownerId: string; pos: Vec2; vel: Vec2; ttl: number; damage: number };
+/** `overTrees`: shot from up a tree, so it flies over the canopy instead of stopping at it. */
+export type Projectile = { id: number; ownerId: string; pos: Vec2; vel: Vec2; ttl: number; damage: number; overTrees?: boolean };
 
 export type ArenaEvent =
   | { type: "cannon"; tributeId: string; name: string; district: number; cause: string; killerId?: string }
@@ -155,5 +161,7 @@ export type PlayerInput = {
   eat?: boolean;
   /** Use a medicine kit. */
   heal?: boolean;
+  /** Climb the tree within reach, or climb down. */
+  climb?: boolean;
   equip?: "melee" | "bow";
 };

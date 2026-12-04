@@ -1,6 +1,8 @@
 import type { Vec2 } from "../state";
 import { type ArenaMap, inCover, type Room } from "./map";
 import { lineOfSight } from "./pathfinding";
+import { isInTree, sameTree, treeOf, underCanopy } from "./trees";
+import type { ArenaTribute } from "./types";
 
 /** How many tiles away (in any direction, diagonals included) a tribute in cover can still be seen from. */
 export const COVER_SIGHT_TILES = 1;
@@ -28,6 +30,28 @@ export function hiddenFrom(map: ArenaMap, viewer: Vec2, target: Vec2): boolean {
   const dx = Math.abs(Math.floor(viewer.x) - Math.floor(target.x));
   const dy = Math.abs(Math.floor(viewer.y) - Math.floor(target.y));
   return Math.max(dx, dy) > COVER_SIGHT_TILES;
+}
+
+type Seen = Pick<ArenaTribute, "pos" | "tree">;
+
+/**
+ * `hiddenFrom` for tributes, adding trees. A tribute at the top of a tree is seen only by
+ * tributes in the same tree and by those standing directly below it, under its canopy. From the
+ * top a tribute sees out as usual.
+ */
+export function hiddenTribute(map: ArenaMap, viewer: Seen, target: Seen): boolean {
+  const tt = treeOf(target);
+  if (tt) {
+    if (treeOf(viewer)) return !sameTree(viewer, target);
+    return spaceAt(map, viewer.pos) !== 0 || !underCanopy(viewer.pos, tt);
+  }
+  return hiddenFrom(map, viewer.pos, target.pos);
+}
+
+/** `canSee` for tributes. Height clears the line of sight: nothing blocks a view from or into a treetop. */
+export function perceives(map: ArenaMap, viewer: Seen, target: Seen, vision: number): boolean {
+  if (Math.hypot(viewer.pos.x - target.pos.x, viewer.pos.y - target.pos.y) > vision || hiddenTribute(map, viewer, target)) return false;
+  return isInTree(viewer) || isInTree(target) || lineOfSight(map, viewer.pos, target.pos);
 }
 
 /** What one tribute can see of another: within vision range, not hidden by cover or walls of a space, and with a clear line. */

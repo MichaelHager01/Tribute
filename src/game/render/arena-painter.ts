@@ -142,6 +142,14 @@ const PALETTES: Record<BiomeId, Palette> = {
 
 /** Paints the whole arena onto a canvas in the game's 16-bit style, using the map's biome palette. */
 /** The biome's water colour, for drawing swimmers low in the water. */
+/** Leaf colors (dark, mid, light) of a biome's climbable trees, for drawing a tribute up in the canopy. */
+export function canopyColors(biome: BiomeId): [string, string, string] {
+  const t = PALETTES[biome].tree;
+  if (t.kind === "canopy") return [t.dark, t.mids[0], t.hi];
+  if (t.kind === "pine") return [t.dark, t.mid, t.snow];
+  return ["#1f3f1c", "#2f5d2a", "#457f39"];
+}
+
 export function waterColor(biome: BiomeId): string {
   return PALETTES[biome].water;
 }

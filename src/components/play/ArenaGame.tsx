@@ -129,7 +129,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
             {data.fast && <span className="font-pixel ml-3 rounded-sm bg-fuchsia-700 px-2 py-1 align-middle text-[8px] text-white">Dev fast Games</span>}
           </h1>
         </div>
-        <p className="text-xs text-muted-foreground">WASD move · Hold Shift run (uses stamina, no attacking) · Click/Space attack · 1 melee · 2 bow · E pick up/drink · Q eat · H use medicine · Water: swim
+        <p className="text-xs text-muted-foreground">WASD move · Hold Shift run (uses stamina, no attacking) · Click/Space attack · 1 melee · 2 bow · E pick up/drink · Q eat · H use medicine · C climb a tree / climb down · Water: swim
           slowly (better with swimming skill), no running or attacking; it drains stamina, and at zero you drown until you reach land</p>
       </header>
 
@@ -185,14 +185,38 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
               <p
                 className="font-pixel pointer-events-none absolute top-[4.75rem] right-3 flex items-center gap-1.5 rounded-sm border-2 border-emerald-500/80 bg-[#10241a]/90 px-2.5 py-1.5 text-[9px] text-emerald-200"
                 data-testid="hud-hidden"
-                data-inside={hud.inside ?? ""}
-                title={hud.inside ? "Nobody outside can see in, and arrows can't cross the entrance" : "Only tributes right next to you can see you"}
+                data-inside={hud.tree?.phase === "top" ? "tree" : (hud.inside ?? "")}
+                title={
+                  hud.tree?.phase === "top"
+                    ? "Only tributes right below the tree can see you, and only arrows reach you; to fight you hand to hand they have to climb up"
+                    : hud.inside
+                      ? "Nobody outside can see in, and arrows can't cross the entrance"
+                      : "Only tributes right next to you can see you"
+                }
               >
                 <EyeOff className="size-3" aria-hidden />
-                {hud.inside === "cornucopia" ? "Hidden · in the Cornucopia" : hud.inside === "cave" ? "Hidden · in the cave" : "Hidden"}
+                {hud.tree?.phase === "top"
+                  ? "Hidden · in a tree"
+                  : hud.inside === "cornucopia"
+                    ? "Hidden · in the Cornucopia"
+                    : hud.inside === "cave"
+                      ? "Hidden · in the cave"
+                      : "Hidden"}
               </p>
             )}
             {hud.swimming && hud.phase !== "over" && <SwimStatus hud={hud} />}
+            {hud.tree && hud.tree.phase !== "top" && hud.phase !== "over" && (
+              <div
+                className="pointer-events-none absolute bottom-24 left-1/2 w-40 -translate-x-1/2 rounded-sm bg-black/70 px-3 py-2"
+                data-testid="hud-climb"
+                data-phase={hud.tree.phase}
+              >
+                <p className="font-pixel text-center text-[8px] text-amber-200">{hud.tree.phase === "up" ? "Climbing…" : "Climbing down…"}</p>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-[2px] bg-black/60">
+                  <div className="h-full bg-amber-300" style={{ width: `${Math.round((hud.tree.phase === "up" ? hud.tree.progress : 1 - hud.tree.progress) * 100)}%` }} />
+                </div>
+              </div>
+            )}
             {hud.hint && (
               <p className="font-pixel pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-sm bg-black/70 px-3 py-1.5 text-[9px] text-amber-200">{hud.hint}</p>
             )}

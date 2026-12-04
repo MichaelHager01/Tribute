@@ -308,6 +308,7 @@ describe("computer tributes in the water", () => {
         t.hp = 100;
         t.ai.path = [];
         t.ai.targetId = undefined;
+        t.tree = undefined;
       }
       tested += swimmers.length;
       for (let i = 0; i < 20 * 45; i++) {
