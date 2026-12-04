@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { SoundControls } from "@/components/audio/Soundtrack";
 import { SignOutButton } from "@/components/auth/SignOutButton";
 import { MainScreen } from "@/components/home/MainScreen";
 import { getHome } from "@/db/queries/tributes";
@@ -22,6 +23,7 @@ async function Home() {
       <header className="flex items-center justify-between gap-4 border-b border-stone-800 px-4 py-3">
         <p className="font-pixel text-[10px] tracking-[0.3em] text-amber-400 uppercase">Tribute</p>
         <div className="flex items-center gap-3 text-sm text-muted-foreground">
+          <SoundControls />
           <span data-testid="home-welcome">Welcome, {user.name}</span>
           <SignOutButton />
         </div>

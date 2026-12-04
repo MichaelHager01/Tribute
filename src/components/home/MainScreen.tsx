@@ -4,6 +4,7 @@ import { Lock } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
+import { useSoundtrack } from "@/components/audio/Soundtrack";
 import { acknowledgeAward, discardTribute, mentorWith, newTribute, sendVictorBack } from "@/app/play/home-actions";
 import { PhaserGame } from "@/components/game/PhaserGame";
 import { PixelPortrait } from "@/components/game/PixelPortrait";
@@ -117,6 +118,7 @@ function Celebration({
 }) {
   const router = useRouter();
   const [stage, setStage] = useState<"village" | "awards">("village");
+  useSoundtrack("victory");
   const [pending, startTransition] = useTransition();
   return (
     <section className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-4 py-6" data-testid="celebration" data-stage={stage}>
@@ -189,6 +191,7 @@ function Stat({ label, value, help, testId, color }: { label: string; value: num
 }
 
 function Hub({ home }: { home: HomeData }) {
+  useSoundtrack("main");
   const router = useRouter();
   const action = useAction();
   const [ack, startAck] = useTransition();

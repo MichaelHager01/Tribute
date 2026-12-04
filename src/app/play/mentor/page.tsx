@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
+import { SoundControls } from "@/components/audio/Soundtrack";
 import { MentorGames } from "@/components/home/MentorGames";
 import { getActiveMentorship } from "@/db/queries/mentor";
 import { fastGamesState } from "@/lib/fast-games-server";
@@ -27,9 +28,12 @@ async function Mentor() {
         <Link href="/play" className="font-pixel text-[10px] tracking-[0.3em] text-amber-400 uppercase hover:text-amber-300">
           Tribute · Main screen
         </Link>
-        <span className="text-sm text-muted-foreground">
-          {m.victor.name} mentoring {m.mentee.name}, District {m.mentee.district}
-        </span>
+        <div className="flex items-center gap-3 text-sm text-muted-foreground">
+          <SoundControls />
+          <span>
+            {m.victor.name} mentoring {m.mentee.name}, District {m.mentee.district}
+          </span>
+        </div>
       </header>
       <MentorGames
         key={m.id}

@@ -2,6 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { aiFor } from "@/ai/usage";
+import { phaseTrack } from "@/audio/select";
+import { Soundtrack, SoundControls } from "@/components/audio/Soundtrack";
 import { SignOutButton } from "@/components/auth/SignOutButton";
 import { DistrictDeclaration } from "@/components/play/DistrictDeclaration";
 import { ArenaGame } from "@/components/play/ArenaGame";
@@ -216,6 +218,7 @@ async function CurrentPhase() {
           Tribute · Main screen
         </Link>
         <div className="flex items-center gap-3 text-sm text-muted-foreground">
+          <SoundControls />
           {(BACKSTORY_PHASES as readonly string[]).includes(tribute.currentPhase) && tribute.currentPhase !== "backstory" && (
             <Link href="/play/backstory" className="underline-offset-4 hover:underline">
               Backstory
@@ -229,6 +232,7 @@ async function CurrentPhase() {
       </header>
       {/* Keyed by Games so a later run (a victor going back in) never reuses an earlier run's screen state. */}
       <div key={`${tribute.id}:${tribute.currentGamesId}`} className="flex flex-1 flex-col" data-testid="phase" data-phase={tribute.currentPhase}>
+        <Soundtrack track={phaseTrack(tribute.currentPhase)} />
         {screen || <p className="p-8 text-sm text-destructive">This tribute&apos;s saved data is incomplete.</p>}
       </div>
     </>

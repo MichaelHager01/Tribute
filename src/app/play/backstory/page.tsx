@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { Soundtrack } from "@/components/audio/Soundtrack";
 import { BackstoryEditor } from "@/components/play/BackstoryEditor";
 import { buttonVariants } from "@/components/ui/button";
 import { getActiveTribute } from "@/db/queries/tributes";
@@ -29,5 +30,10 @@ async function Backstory() {
       </div>
     );
   }
-  return <BackstoryEditor initial={tribute.backstory} initialTraits={tribute.traits} tributeName={tribute.name} />;
+  return (
+    <>
+      <Soundtrack track="creation" />
+      <BackstoryEditor initial={tribute.backstory} initialTraits={tribute.traits} tributeName={tribute.name} />
+    </>
+  );
 }

@@ -3,6 +3,8 @@
 import type * as Phaser from "phaser";
 import { useRouter } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
+import { arenaTrack } from "@/audio/select";
+import { useSoundtrack } from "@/components/audio/Soundtrack";
 import { endMentorship } from "@/app/play/home-actions";
 import { PhaserGame } from "@/components/game/PhaserGame";
 import { Button } from "@/components/ui/button";
@@ -40,6 +42,7 @@ export function MentorGames({
   const [result, setResult] = useState<MentorResult | null>(null);
   const [awards, setAwards] = useState<{ experience: number; fame: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useSoundtrack(arenaTrack(hud, result), 1);
 
   const onEvent = useCallback((event: string, payload?: unknown) => {
     if (event === "hud") setHud(payload as ArenaHud);

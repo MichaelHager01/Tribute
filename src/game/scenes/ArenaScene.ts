@@ -30,6 +30,7 @@ import {
   type MentorGift,
   type PlayerInput,
   stepArena,
+  TICKS_PER_SECOND,
 } from "@/game/sim/arena";
 
 export type ArenaEntrant = Entrant & { appearance: Appearance };
@@ -76,7 +77,13 @@ export type ArenaHud = {
   swimming: boolean;
   /** In the water with no stamina: losing health until they reach land. */
   drowning: boolean;
+  /** Seconds since the gong (negative during the countdown). */
+  sinceGong: number;
+  /** The player (or the spectated mentee) hit or was hit in the last few seconds. */
+  combat: boolean;
 };
+
+const COMBAT_TICKS = 10 * TICKS_PER_SECOND;
 
 const T = 16;
 const PLAY_ZOOM = 2;
@@ -101,6 +108,7 @@ export class ArenaScene extends Phaser.Scene {
   private swings: { x: number; y: number; angle: number; life: number }[] = [];
   private over = false;
   private hudTimer = 0;
+  private lastCombatTick = -Infinity;
   private previewing = false;
   private preview?: {
     plan: ArenaPreviewPlan;
@@ -301,7 +309,10 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private onEvent(e: ArenaEvent) {
-    if (e.type === "cannon") {
+    if (e.type === "hit") {
+      const id = this.player().id;
+      if (e.targetId === id || e.attackerId === id) this.lastCombatTick = this.state.tick;
+    } else if (e.type === "cannon") {
       this.cameras.main.shake(250, 0.003);
       this.game.events.emit("cannon", { name: e.name, district: e.district, cause: e.cause, isPlayer: e.tributeId === this.player().id });
     } else if (e.type === "swing") {
@@ -342,6 +353,8 @@ export class ArenaScene extends Phaser.Scene {
       hidden: p.alive && inCover(this.map, p.pos),
       swimming: p.alive && inWater(this.map, p.pos),
       drowning: p.alive && isDrowning(this.map, p),
+      sinceGong: (this.state.tick - COUNTDOWN_TICKS) / TICKS_PER_SECOND,
+      combat: this.state.tick - this.lastCombatTick < COMBAT_TICKS,
     };
   }
 

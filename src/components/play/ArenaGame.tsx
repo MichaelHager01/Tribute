@@ -5,6 +5,9 @@ import { EyeOff, Waves } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { finishGames } from "@/app/play/actions";
+import { music } from "@/audio/engine";
+import { arenaTrack } from "@/audio/select";
+import { useSoundtrack } from "@/components/audio/Soundtrack";
 import { PhaserGame } from "@/components/game/PhaserGame";
 import { Button } from "@/components/ui/button";
 import { CapitolFeedPanel, useCapitolFeed } from "./CapitolFeedPanel";
@@ -16,8 +19,10 @@ import type { GamesResult } from "@/game/sim/arena";
 type Feed = { id: number; text: string; cannon?: boolean };
 
 /** A short synthesized cannon boom (no audio files needed). */
-function playCannon(ctx: AudioContext | null) {
-  if (!ctx) return;
+function playCannon() {
+  const fx = music().effectsOut();
+  if (!fx) return;
+  const { ctx } = fx;
   const now = ctx.currentTime;
   const noise = ctx.createBuffer(1, ctx.sampleRate * 1.2, ctx.sampleRate);
   const data = noise.getChannelData(0);
@@ -31,7 +36,7 @@ function playCannon(ctx: AudioContext | null) {
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0.9, now);
   gain.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
-  src.connect(filter).connect(gain).connect(ctx.destination);
+  src.connect(filter).connect(gain).connect(fx.out);
   src.start();
 }
 
@@ -81,23 +86,11 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
   const [rewards, setRewards] = useState<GamesRewards | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [preview, setPreview] = useState<ArenaPreviewStage | null>(null);
-  const audio = useRef<AudioContext | null>(null);
   const feedId = useRef(0);
   const game = useRef<Phaser.Game | null>(null);
   const onReady = useCallback((g: Phaser.Game | null) => (game.current = g), []);
 
-  useEffect(() => {
-    const unlock = () => {
-      audio.current ??= new AudioContext();
-      void audio.current.resume();
-    };
-    window.addEventListener("pointerdown", unlock);
-    window.addEventListener("keydown", unlock);
-    return () => {
-      window.removeEventListener("pointerdown", unlock);
-      window.removeEventListener("keydown", unlock);
-    };
-  }, []);
+  useSoundtrack(arenaTrack(hud, result), 1);
 
   useEffect(() => {
     if (!message) return;
@@ -115,7 +108,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
     else if (event === "hud-message") setMessage(String(payload));
     else if (event === "cannon") {
       const c = payload as { name: string; district: number; cause: string; isPlayer: boolean };
-      playCannon(audio.current);
+      playCannon();
       setFeed((f) => [{ id: ++feedId.current, text: `${c.name}, District ${c.district}. ${c.cause}.`, cannon: true }, ...f].slice(0, 6));
     } else if (event === "games-over") {
       const r = payload as GamesResult;
