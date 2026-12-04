@@ -30,6 +30,7 @@ A win earns 150 experience plus 25 per kill and 10 per day survived, and the vic
 The arena simulation lives in _src/game/sim/arena_ and has no Phaser code in it, so the same Games plays out the same way every time from the same seed and inputs. The map is the 74th arena from the books: the Cornucopia on an open plain, forest all around, a lake with a stream running out of it, a field of tall grain, and a cave in a rocky outcrop.
 
 - **Health, hunger, thirst, and stamina** all run down over time. Eat rations and berries, and drink at the lake or the stream.
+- **Swimming:** any tribute can swim, at 35% of walking speed with no swimming skill, up to 95% at level 5. Swimming burns stamina, which only comes back on land, and nobody can run or attack in the water. With no stamina left a swimmer loses health until they reach land, and dying that way counts as drowning. Computer tributes follow the same rules: they only swim when they can make it, and they turn back for land when they tire.
 - **Combat:** melee weapons (knife, spear, sword, axe, trident) and a bow with arrows. Better skills mean more damage, and for the bow, faster shots and better aim.
 - **Computer tributes** each have a personality: Careers hunt in a pack until about eight tributes are left, loners hide, survivalists stay near water, and opportunists pick their fights. They find their way around the map with A* pathfinding.
 - **Day and night:** a day is about four real minutes. At night the arena gets dark, and tributes can't see as far.

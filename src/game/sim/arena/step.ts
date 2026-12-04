@@ -1,6 +1,6 @@
 import { Rng } from "../rng";
 import type { Vec2 } from "../state";
-import { type ArenaMap, nearWater, Tile, tileAt, walkableAt } from "./map";
+import { type ArenaMap, inWater, isPassable, nearWater, Tile, tileAt, walkableAt } from "./map";
 import { findPath, lineOfSight, nearestWalkable } from "./pathfinding";
 import { canSee, hiddenFrom } from "./perception";
 import {
@@ -14,6 +14,7 @@ import {
   COUNTDOWN_TICKS,
   DAY_TICKS,
   DAYLIGHT_TICKS,
+  DROWN_DAMAGE,
   MELEE,
   type PlayerInput,
   RETALIATE_TICKS,
@@ -21,6 +22,12 @@ import {
   RUN_SPEED,
   RUN_STAMINA_DRAIN,
   STAMINA_REGEN,
+  SWIM_DRAIN_PER_LEVEL,
+  SWIM_PLAN_STAMINA,
+  SWIM_SPEED_BASE,
+  SWIM_SPEED_PER_LEVEL,
+  SWIM_STAMINA_DRAIN,
+  SWIM_TURN_BACK_STAMINA,
 } from "./types";
 
 const HUNGER_PER_TICK = 100 / (DAY_TICKS * 2.2);
@@ -51,10 +58,27 @@ export function aliveCount(state: ArenaState): number {
   return state.tributes.reduce((n, t) => n + (t.alive ? 1 : 0), 0);
 }
 
+const passableAt = (map: ArenaMap, x: number, y: number) => isPassable(tileAt(map, x, y));
+
 function canWalk(map: ArenaMap, x: number, y: number): boolean {
   return (
-    walkableAt(map, x - FOOT, y - FOOT) && walkableAt(map, x + FOOT, y - FOOT) && walkableAt(map, x - FOOT, y + FOOT) && walkableAt(map, x + FOOT, y + FOOT)
+    passableAt(map, x - FOOT, y - FOOT) && passableAt(map, x + FOOT, y - FOOT) && passableAt(map, x - FOOT, y + FOOT) && passableAt(map, x + FOOT, y + FOOT)
   );
+}
+
+/** Fraction of walking speed in water for a tribute's swimming level. */
+export function swimSpeedFactor(t: Pick<ArenaTribute, "skills">): number {
+  return SWIM_SPEED_BASE + SWIM_SPEED_PER_LEVEL * Math.min(5, t.skills.swimming ?? 0);
+}
+
+/** Stamina burned per tick in water for a tribute's swimming level. */
+export function swimStaminaDrain(t: Pick<ArenaTribute, "skills">): number {
+  return SWIM_STAMINA_DRAIN - SWIM_DRAIN_PER_LEVEL * Math.min(5, t.skills.swimming ?? 0);
+}
+
+/** True while a tribute is in the water with no stamina left: losing health until they reach land. */
+export function isDrowning(map: ArenaMap, t: Pick<ArenaTribute, "pos" | "stamina">): boolean {
+  return t.stamina <= 0 && inWater(map, t.pos);
 }
 
 /** Moves with tile collision, sliding along walls. Returns true if any movement happened. */
@@ -75,8 +99,9 @@ function move(map: ArenaMap, t: ArenaTribute, dx: number, dy: number): boolean {
   return moved;
 }
 
-function speedOf(t: ArenaTribute): number {
-  return t.speed * (t.sprinting ? RUN_SPEED : 1) * (t.hp < 30 ? 0.85 : 1);
+function speedOf(map: ArenaMap, t: ArenaTribute): number {
+  const terrain = inWater(map, t.pos) ? swimSpeedFactor(t) : t.sprinting ? RUN_SPEED : 1;
+  return t.speed * terrain * (t.hp < 30 ? 0.85 : 1);
 }
 
 function damage(state: ArenaState, target: ArenaTribute, amount: number, attacker?: ArenaTribute) {
@@ -95,6 +120,15 @@ function damage(state: ArenaState, target: ArenaTribute, amount: number, attacke
 function drop(state: ArenaState, t: ArenaTribute, kind: ArenaItem["kind"], amount = 1) {
   const a = (state.nextId * 2.399) % (Math.PI * 2);
   state.items.push({ id: state.nextId++, kind, pos: { x: t.pos.x + Math.cos(a) * 0.5, y: t.pos.y + Math.sin(a) * 0.5 }, amount });
+}
+
+/** Anything dropped in the water (a swimmer's gear when they die) washes up on the nearest bank. */
+function washAshore(map: ArenaMap, state: ArenaState) {
+  for (const i of state.items) {
+    if (walkableAt(map, i.pos.x, i.pos.y)) continue;
+    const land = nearestWalkable(map, i.pos, 12);
+    if (land) i.pos = { x: land.x + 0.5, y: land.y + 0.5 };
+  }
 }
 
 function kill(state: ArenaState, t: ArenaTribute, cause: string, killer?: ArenaTribute) {
@@ -152,9 +186,9 @@ export function canRun(t: Pick<ArenaTribute, "stamina" | "sprinting">): boolean 
   return t.sprinting ? t.stamina > 0 : t.stamina >= RUN_MIN_STAMINA;
 }
 
-function attack(state: ArenaState, rng: Rng, t: ArenaTribute): boolean {
-  // A running tribute can't attack (project-context "Running and the Bloodbath").
-  if (t.cooldown > 0 || state.phase !== "running" || t.sprinting) return false;
+function attack(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute): boolean {
+  // A running tribute can't attack (project-context "Running and the Bloodbath"), and nobody can while swimming.
+  if (t.cooldown > 0 || state.phase !== "running" || t.sprinting || inWater(map, t.pos)) return false;
   if (t.equipped === "bow" && t.hasBow && t.arrows > 0) shoot(state, rng, t);
   else meleeAttack(state, rng, t);
   return true;
@@ -233,11 +267,64 @@ function allies(state: ArenaState, a: ArenaTribute, b: ArenaTribute): boolean {
   return a.ai.personality === "career" && b.ai.personality === "career" && !a.isPlayer && !b.isPlayer && aliveCount(state) > 8;
 }
 
+/**
+ * A computer tribute's route. Non-swimmers stay on land unless there's no land route; good
+ * swimmers (level 2+) also take a water shortcut when it's shorter. A route through water is only
+ * planned when the tribute is already swimming or fresh enough, and only if the water stretch costs
+ * well under the stamina it has, so it never plans a swim it would drown on.
+ */
+export function route(map: ArenaMap, t: ArenaTribute, goal: Vec2, budget = 5000): Vec2[] | null {
+  const land = findPath(map, t.pos, goal, budget);
+  const swimming = inWater(map, t.pos);
+  const fresh = swimming || t.stamina >= SWIM_PLAN_STAMINA;
+  if (!fresh || (land && (t.skills.swimming ?? 0) < 2)) return land;
+  const path = findPath(map, t.pos, goal, budget, true);
+  if (!path) return land;
+  const waterTiles = path.reduce((n, p) => n + (tileAt(map, p.x, p.y) === Tile.Water ? 1 : 0), 0);
+  const cost = (waterTiles / (t.speed * swimSpeedFactor(t))) * swimStaminaDrain(t);
+  return cost < t.stamina - 15 ? path : land;
+}
+
 function setGoal(map: ArenaMap, t: ArenaTribute, goal: Vec2, kind: ArenaTribute["ai"]["goalKind"]) {
   t.ai.goal = goal;
   t.ai.goalKind = kind;
-  t.ai.path = findPath(map, t.pos, goal) ?? [];
+  t.ai.path = route(map, t, goal) ?? [];
   t.ai.repathIn = 60;
+}
+
+/** The closest land tile centre to a point in the water, by straight-line distance. */
+function nearestLand(map: ArenaMap, pos: Vec2, maxRadius = 14): Vec2 | null {
+  const px = Math.floor(pos.x);
+  const py = Math.floor(pos.y);
+  let best: Vec2 | null = null;
+  let bestD = Infinity;
+  for (let dy = -maxRadius; dy <= maxRadius; dy++) {
+    for (let dx = -maxRadius; dx <= maxRadius; dx++) {
+      if (!walkableAt(map, px + dx, py + dy)) continue;
+      const c = { x: px + dx + 0.5, y: py + dy + 0.5 };
+      const d = dist(pos, c);
+      if (d < bestD) {
+        best = c;
+        bestD = d;
+      }
+    }
+  }
+  return best;
+}
+
+/** Turn back: head for the nearest bank, swimming straight there. */
+function headForLand(map: ArenaMap, t: ArenaTribute) {
+  const land = nearestLand(map, t.pos);
+  t.ai.targetId = undefined;
+  t.ai.goalKind = "land";
+  t.ai.goal = land ?? undefined;
+  t.ai.path = land ? (findPath(map, t.pos, land, 1500, true) ?? [land]) : [];
+}
+
+/** Computer tributes won't wade in from the bank unless they're fresh enough to swim. */
+function npcMove(map: ArenaMap, t: ArenaTribute, dx: number, dy: number): boolean {
+  if (!inWater(map, t.pos) && inWater(map, { x: t.pos.x + dx * 4, y: t.pos.y + dy * 4 }) && t.stamina < SWIM_PLAN_STAMINA) return false;
+  return move(map, t, dx, dy);
 }
 
 function randomGoal(map: ArenaMap, rng: Rng, around: Vec2, minR: number, maxR: number): Vec2 {
@@ -276,6 +363,8 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
 
   if (t.hunger < 55) eat(t);
 
+  if (inWater(map, t.pos) && t.stamina < SWIM_TURN_BACK_STAMINA) return headForLand(map, t);
+
   // Flee when badly hurt.
   if (t.hp < 30 && nearest && dist(t.pos, nearest.pos) < 7 && !converge) {
     const away = angleTo(nearest.pos, t.pos);
@@ -297,7 +386,7 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
     t.ai.targetId = target.id;
     t.ai.goalKind = "hunt";
     t.ai.goal = { ...target.pos };
-    t.ai.path = dist(t.pos, target.pos) < 3 && lineOfSight(map, t.pos, target.pos) ? [] : (findPath(map, t.pos, target.pos, 2500) ?? []);
+    t.ai.path = dist(t.pos, target.pos) < 3 && lineOfSight(map, t.pos, target.pos) ? [] : (route(map, t, target.pos, 2500) ?? []);
     return;
   }
   t.ai.targetId = undefined;
@@ -363,6 +452,7 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
 
 function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   t.sprinting = false;
+  if (inWater(map, t.pos) && t.stamina < SWIM_TURN_BACK_STAMINA && (t.ai.goalKind !== "land" || t.ai.path.length === 0)) headForLand(map, t);
   const target = t.ai.targetId ? state.tributes.find((o) => o.id === t.ai.targetId) : undefined;
   if (target?.alive && hiddenFrom(map, t.pos, target.pos)) {
     // Lost them in the cover: search where they were last seen.
@@ -376,13 +466,13 @@ function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
     t.equipped = canShoot ? "bow" : "melee";
     if (canShoot || d <= reach + 0.2) {
       t.moving = false;
-      attack(state, rng, t);
+      attack(map, state, rng, t);
       return;
     }
     // Chasers only put on a short burst when the target is close and they have stamina to spare.
-    t.sprinting = d < 4 && t.stamina > 50 && canRun(t);
+    t.sprinting = d < 4 && t.stamina > 50 && canRun(t) && !inWater(map, t.pos);
     if (t.ai.path.length === 0 || d < 3) {
-      t.moving = move(map, t, Math.cos(t.angle) * speedOf(t), Math.sin(t.angle) * speedOf(t));
+      t.moving = npcMove(map, t, Math.cos(t.angle) * speedOf(map, t), Math.sin(t.angle) * speedOf(map, t));
       return;
     }
   }
@@ -409,9 +499,9 @@ function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
     return;
   }
   t.angle = angleTo(t.pos, next);
-  t.sprinting = t.ai.goalKind === "flee" && canRun(t);
-  const step = Math.min(d, speedOf(t));
-  t.moving = move(map, t, Math.cos(t.angle) * step, Math.sin(t.angle) * step);
+  t.sprinting = t.ai.goalKind === "flee" && canRun(t) && !inWater(map, t.pos);
+  const step = Math.min(d, speedOf(map, t));
+  t.moving = (t.ai.goalKind === "land" ? move : npcMove)(map, t, Math.cos(t.angle) * step, Math.sin(t.angle) * step);
   if (!t.moving) t.ai.path = [];
 }
 
@@ -423,9 +513,9 @@ function drivePlayer(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute
   const mx = input.move?.x ?? 0;
   const my = input.move?.y ?? 0;
   const len = Math.hypot(mx, my);
-  t.sprinting = !!input.sprint && len > 0 && canRun(t);
+  t.sprinting = !!input.sprint && len > 0 && canRun(t) && !inWater(map, t.pos);
   if (len > 0) {
-    const s = speedOf(t);
+    const s = speedOf(map, t);
     const before = { ...t.pos };
     t.moving = move(map, t, (mx / len) * s, (my / len) * s);
     if (state.phase === "countdown" && t.moving) {
@@ -439,7 +529,10 @@ function drivePlayer(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute
       }
     }
   } else t.moving = false;
-  if (input.attack && !attack(state, rng, t) && t.sprinting) state.events.push({ type: "message", text: "You can't attack while running." });
+  if (input.attack && !attack(map, state, rng, t) && state.phase === "running") {
+    if (inWater(map, t.pos)) state.events.push({ type: "message", text: "You can't attack while swimming." });
+    else if (t.sprinting) state.events.push({ type: "message", text: "You can't attack while running." });
+  }
   if (input.eat && !eat(t)) state.events.push({ type: "message", text: t.food > 0 ? "You're not hungry." : "You have no food." });
   if (input.interact) {
     const item = nearestItem(state, t.pos, PICKUP_REACH);
@@ -505,13 +598,16 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
       if (t.thirst <= 0) damage(state, t, 0.06);
       if (t.hp < t.maxHp && t.hunger > 40 && t.thirst > 40 && t.hurtTicks === 0) t.hp = Math.min(t.maxHp, t.hp + 0.015);
       if (state.safeRadius < Infinity && dist(t.pos, map.center) > state.safeRadius) damage(state, t, 0.4);
+      const drowning = isDrowning(map, t);
+      if (drowning) damage(state, t, DROWN_DAMAGE);
       if (!t.alive) {
-        t.causeOfDeath = t.thirst <= 0 ? "Thirst" : t.hunger <= 0 ? "Starvation" : "Caught by the Gamemakers' fire";
+        t.causeOfDeath = drowning ? "Drowned" : t.thirst <= 0 ? "Thirst" : t.hunger <= 0 ? "Starvation" : "Caught by the Gamemakers' fire";
         const cannon = state.events.findLast((e) => e.type === "cannon" && e.tributeId === t.id);
         if (cannon && cannon.type === "cannon") cannon.cause = t.causeOfDeath;
       }
     }
-    t.stamina = t.sprinting ? Math.max(0, t.stamina - RUN_STAMINA_DRAIN) : Math.min(t.maxStamina, t.stamina + STAMINA_REGEN);
+    if (state.phase === "running" && inWater(map, t.pos)) t.stamina = Math.max(0, t.stamina - swimStaminaDrain(t));
+    else t.stamina = t.sprinting ? Math.max(0, t.stamina - RUN_STAMINA_DRAIN) : Math.min(t.maxStamina, t.stamina + STAMINA_REGEN);
   }
 
   // Arrows.
@@ -532,6 +628,7 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
     }
   }
   state.projectiles = state.projectiles.filter((p) => p.ttl >= 0);
+  washAshore(map, state);
 
   const alive = aliveCount(state);
   if (alive <= 3) {

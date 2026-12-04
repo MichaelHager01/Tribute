@@ -1,7 +1,7 @@
 "use client";
 
 import type * as Phaser from "phaser";
-import { EyeOff } from "lucide-react";
+import { EyeOff, Waves } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { finishGames } from "@/app/play/actions";
@@ -42,6 +42,30 @@ function Bar({ label, value, max = 100, color }: { label: string; value: number;
       <div className="h-2.5 w-28 overflow-hidden rounded-[2px] border border-black/60 bg-black/50">
         <div className={`h-full ${color} transition-[width] duration-200`} style={{ width: `${Math.max(0, Math.min(100, (value / max) * 100))}%` }} />
       </div>
+    </div>
+  );
+}
+
+/** Center-top swimming meter; turns into a drowning warning when stamina runs out. */
+function SwimStatus({ hud }: { hud: ArenaHud }) {
+  const pct = Math.round((hud.stamina / hud.maxStamina) * 100);
+  const low = pct < 30;
+  return (
+    <div
+      className={`font-pixel pointer-events-none absolute top-3 left-1/2 w-64 -translate-x-1/2 rounded-sm border-2 px-3 py-2 text-center ${
+        hud.drowning ? "animate-pulse border-red-500 bg-[#3a0d12]/95 text-red-100" : low ? "border-amber-400 bg-[#2a1d08]/90 text-amber-100" : "border-cyan-400/80 bg-[#0c2233]/90 text-cyan-100"
+      }`}
+      data-testid={hud.drowning ? "hud-drowning" : "hud-swimming"}
+      data-stamina={hud.stamina}
+    >
+      <p className="flex items-center justify-center gap-1.5 text-[9px] uppercase">
+        <Waves className="size-3" aria-hidden />
+        {hud.drowning ? "Drowning! Get to land" : low ? "Stamina low · head for land" : "Swimming"}
+      </p>
+      <div className="mt-1.5 h-2 overflow-hidden rounded-[2px] border border-black/60 bg-black/50">
+        <div className={`h-full ${hud.drowning ? "bg-red-500" : low ? "bg-amber-400" : "bg-cyan-300"}`} style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+      </div>
+      <p className="mt-1 text-[7px] opacity-80">{hud.drowning ? "Out of stamina: losing health every second" : `Stamina ${pct}% · no rest in the water`}</p>
     </div>
   );
 }
@@ -112,7 +136,8 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
             {data.fast && <span className="font-pixel ml-3 rounded-sm bg-fuchsia-700 px-2 py-1 align-middle text-[8px] text-white">Dev fast Games</span>}
           </h1>
         </div>
-        <p className="text-xs text-muted-foreground">WASD move · Hold Shift run (uses stamina, no attacking) · Click/Space attack · 1 melee · 2 bow · E pick up/drink · Q eat</p>
+        <p className="text-xs text-muted-foreground">WASD move · Hold Shift run (uses stamina, no attacking) · Click/Space attack · 1 melee · 2 bow · E pick up/drink · Q eat · Water: swim
+          slowly (better with swimming skill), no running or attacking; it drains stamina, and at zero you drown until you reach land</p>
       </header>
 
       <div className="relative" data-testid="arena">
@@ -142,7 +167,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
               <Bar label="Health" value={hud.hp} color={hud.hp < 30 ? "bg-red-500" : "bg-red-400"} />
               <Bar label="Hunger" value={hud.hunger} color="bg-amber-400" />
               <Bar label="Thirst" value={hud.thirst} color="bg-sky-400" />
-              <Bar label="Stamina" value={hud.stamina} max={hud.maxStamina} color="bg-emerald-400" />
+              <Bar label="Stamina" value={hud.stamina} max={hud.maxStamina} color={hud.swimming ? "bg-cyan-300" : "bg-emerald-400"} />
             </div>
             <div className="pointer-events-none absolute top-3 right-3 rounded-md bg-black/55 p-2 text-right">
               <p className="font-pixel text-[10px] text-amber-300" data-testid="hud-alive">
@@ -170,6 +195,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
                 Hidden
               </p>
             )}
+            {hud.swimming && hud.phase !== "over" && <SwimStatus hud={hud} />}
             {hud.hint && (
               <p className="font-pixel pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-sm bg-black/70 px-3 py-1.5 text-[9px] text-amber-200">{hud.hint}</p>
             )}

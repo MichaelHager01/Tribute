@@ -141,6 +141,11 @@ const PALETTES: Record<BiomeId, Palette> = {
 };
 
 /** Paints the whole arena onto a canvas in the game's 16-bit style, using the map's biome palette. */
+/** The biome's water colour, for drawing swimmers low in the water. */
+export function waterColor(biome: BiomeId): string {
+  return PALETTES[biome].water;
+}
+
 export function paintArena(ctx: CanvasRenderingContext2D, map: ArenaMap, T: number) {
   const W = map.width;
   const H = map.height;

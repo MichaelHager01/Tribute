@@ -3,7 +3,7 @@ import type { Appearance } from "@/content/appearance";
 import { arenaMapFor } from "@/game/arenas/layout";
 import { type ArenaPreviewPlan, arenaPreviewPlan, PREVIEW_TIMING, previewCameraAt } from "@/game/arenas/preview";
 import { animateCharacter, ensureCharacterTexture, facing } from "@/game/render/phaser-textures";
-import { paintArena } from "@/game/render/arena-painter";
+import { paintArena, waterColor } from "@/game/render/arena-painter";
 import type { Outfit } from "@/game/render/tribute-sprite";
 import { FixedStepLoop } from "@/game/sim/loop";
 import {
@@ -19,6 +19,8 @@ import {
   type Entrant,
   hiddenFrom,
   inCover,
+  inWater,
+  isDrowning,
   isNight,
   type ItemKind,
   nearWater,
@@ -69,6 +71,10 @@ export type ArenaHud = {
   closing: boolean;
   /** The player is in cover: only tributes in the 8 tiles around them can see them. */
   hidden: boolean;
+  /** In the water: slow, burning stamina that doesn't come back until land. */
+  swimming: boolean;
+  /** In the water with no stamina: losing health until they reach land. */
+  drowning: boolean;
 };
 
 const T = 16;
@@ -121,6 +127,12 @@ export class ArenaScene extends Phaser.Scene {
         this.game.events.off("mentor-advice", onAdvice);
         this.game.events.off("mentor-gift", onGift);
       });
+    }
+    if (process.env.NODE_ENV !== "production") {
+      // Dev-only handle for end-to-end tests (e.g. putting the player in the water). Stripped from production builds.
+      const w = window as unknown as { __tributeArena?: { state: ArenaState; map: ArenaMap } };
+      w.__tributeArena = { state: this.state, map: this.map };
+      this.events.once("shutdown", () => delete w.__tributeArena);
     }
     this.paintMap();
     this.makeItemTextures();
@@ -330,6 +342,8 @@ export class ArenaScene extends Phaser.Scene {
       hint: near ? "E: pick up" : nearWater(this.map, p.pos) && p.thirst < 100 ? "E: drink" : null,
       closing: this.state.safeRadius < Infinity,
       hidden: p.alive && inCover(this.map, p.pos),
+      swimming: p.alive && inWater(this.map, p.pos),
+      drowning: p.alive && isDrowning(this.map, p),
     };
   }
 
@@ -388,6 +402,15 @@ export class ArenaScene extends Phaser.Scene {
       sw.life--;
     }
     this.swings = this.swings.filter((s) => s.life > 0);
+    // Swimmers sit low in the water: cover their legs and draw a ripple.
+    for (const t of this.state.tributes) {
+      const s = this.sprites.get(t.id)!;
+      if (!s.visible || !inWater(this.map, t.pos)) continue;
+      const w = s.displayWidth;
+      const ripple = Math.sin((this.state.tick + t.pos.x * 7) / 5);
+      this.fx.fillStyle(hex(waterColor(this.map.biome)), 1).fillRect(s.x - w / 2, s.y - 7, w, 8 + Math.ceil(s.displayHeight * 0.1));
+      this.fx.lineStyle(1, 0xd6f0ff, 0.9).strokeEllipse(s.x, s.y - 7, w + 2 + ripple, 4);
+    }
     if (this.state.safeRadius < Infinity) {
       this.fx.lineStyle(6, 0xff6a00, 0.7);
       this.fx.strokeCircle(this.map.center.x * T, this.map.center.y * T, this.state.safeRadius * T);

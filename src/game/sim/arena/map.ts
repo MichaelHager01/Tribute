@@ -49,6 +49,15 @@ export function isWalkable(tile: TileId): boolean {
   return tile === Tile.Grass || tile === Tile.Wheat || tile === Tile.Cave || tile === Tile.Plate || tile === Tile.TallGrass;
 }
 
+/** Land plus water: everything a tribute can move through (water by swimming). */
+export function isPassable(tile: TileId): boolean {
+  return tile === Tile.Water || isWalkable(tile);
+}
+
+export function inWater(map: ArenaMap, pos: Vec2): boolean {
+  return tileAt(map, pos.x, pos.y) === Tile.Water;
+}
+
 export function inCover(map: ArenaMap, pos: Vec2): boolean {
   const tx = Math.floor(pos.x);
   const ty = Math.floor(pos.y);

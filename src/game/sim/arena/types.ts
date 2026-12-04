@@ -32,6 +32,21 @@ export const RUN_STAMINA_DRAIN = 0.6;
 export const STAMINA_REGEN = 0.25;
 /** Stamina needed to start running again after running dry. */
 export const RUN_MIN_STAMINA = 15;
+/**
+ * Swimming: water is passable for everyone but slow. Speed is 35% of walking at swimming 0,
+ * +12% per level (95% at level 5). No running or attacking while swimming.
+ */
+export const SWIM_SPEED_BASE = 0.35;
+export const SWIM_SPEED_PER_LEVEL = 0.12;
+/** Stamina per tick while swimming (8/s at swimming 0, 2/s at level 5); it doesn't regenerate in water. */
+export const SWIM_STAMINA_DRAIN = 0.4;
+export const SWIM_DRAIN_PER_LEVEL = 0.06;
+/** Health per tick lost while in water with no stamina left (6/s): drowning. */
+export const DROWN_DAMAGE = 0.3;
+/** Computer tributes in the water head for land once stamina drops below this. */
+export const SWIM_TURN_BACK_STAMINA = 45;
+/** Computer tributes only plan a route through water when they have this much stamina. */
+export const SWIM_PLAN_STAMINA = 80;
 /** Computer tributes take 0.5–1.5 s to react to the gong, like real tributes stepping off their plates. */
 export const GONG_REACTION_TICKS = [10, 30] as const;
 /** How long a tribute holds a grudge against whoever last hit them. */
@@ -82,7 +97,7 @@ export type ArenaTribute = {
     personality: Personality;
     thinkIn: number;
     goal?: Vec2;
-    goalKind?: "loot" | "water" | "food" | "hunt" | "flee" | "wander" | "converge";
+    goalKind?: "loot" | "water" | "food" | "hunt" | "flee" | "wander" | "converge" | "land";
     path: Vec2[];
     targetId?: string;
     repathIn: number;

@@ -1,5 +1,8 @@
 import type { Vec2 } from "../state";
-import { type ArenaMap, blocksSight, isWalkable, tileAt, type TileId } from "./map";
+import { type ArenaMap, blocksSight, isPassable, isWalkable, Tile, tileAt, type TileId } from "./map";
+
+/** Path cost multiplier for a water tile when swimming is allowed, so routes prefer land. */
+const WATER_COST = 3;
 
 const DIRS = [
   [1, 0, 1],
@@ -15,8 +18,10 @@ const DIRS = [
 /**
  * A* on the tile grid with 8-way movement (no corner cutting). Returns tile-centre waypoints
  * from the start (exclusive) to the goal, or null if unreachable within the node budget.
+ * Land only unless `swim` is set; then water tiles are allowed at a higher cost.
  */
-export function findPath(map: ArenaMap, from: Vec2, to: Vec2, budget = 5000): Vec2[] | null {
+export function findPath(map: ArenaMap, from: Vec2, to: Vec2, budget = 5000, swim = false): Vec2[] | null {
+  const ok = swim ? isPassable : isWalkable;
   const W = map.width;
   const sx = Math.floor(from.x);
   const sy = Math.floor(from.y);
@@ -88,11 +93,12 @@ export function findPath(map: ArenaMap, from: Vec2, to: Vec2, budget = 5000): Ve
     for (const [dx, dy, cost] of DIRS) {
       const nx = cx + dx;
       const ny = cy + dy;
-      if (!isWalkable(tileAt(map, nx, ny))) continue;
-      if (dx && dy && (!isWalkable(tileAt(map, cx + dx, cy)) || !isWalkable(tileAt(map, cx, cy + dy)))) continue;
+      const tile = tileAt(map, nx, ny);
+      if (!ok(tile)) continue;
+      if (dx && dy && (!ok(tileAt(map, cx + dx, cy)) || !ok(tileAt(map, cx, cy + dy)))) continue;
       const n = ny * W + nx;
       if (closed.has(n)) continue;
-      const ng = g.get(cur)! + cost;
+      const ng = g.get(cur)! + cost * (tile === Tile.Water ? WATER_COST : 1);
       if (ng < (g.get(n) ?? Infinity)) {
         g.set(n, ng);
         parent.set(n, cur);
