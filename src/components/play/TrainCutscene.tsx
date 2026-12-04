@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { continuePhase } from "@/app/play/actions";
+import { useSoundtrack } from "@/components/audio/Soundtrack";
 import { PhaserGame } from "@/components/game/PhaserGame";
 import { Button } from "@/components/ui/button";
 import type { TrainSceneData } from "@/game/scenes/TrainScene";
@@ -10,6 +11,7 @@ import { usePhaseAction } from "./usePhaseAction";
 export function TrainCutscene({ data }: { data: Omit<TrainSceneData, "fontFamily"> }) {
   const [done, setDone] = useState(false);
   const { run, error, pending } = usePhaseAction();
+  useSoundtrack("train");
 
   return (
     <section className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-4 py-6">

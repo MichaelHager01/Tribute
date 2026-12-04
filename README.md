@@ -59,6 +59,12 @@ The function above picks two or three skills from the district's weighted list, 
 
 Any tribute a player creates has to be an original character. The name check normalizes the name (accents, repeated letters, and number swaps like "K4tniss"), then compares it against a list of canon names with fuzzy matching, so near-copies like "Katnis" are rejected too.
 
+# Music
+
+Every screen has its own original track, composed for this game as note data in `src/audio/tracks.ts` and played live by small Web Audio synths (`src/audio/instruments.ts`), so the game ships no audio files. Tracks crossfade when the screen changes, and nothing plays until the first click or key press in the tab, as browsers require. The mute button and volume slider sit in the header of the main screen, the run screens, and the mentor arena; the setting is saved in the browser (`localStorage` key `tribute:audio`). Muting also suspends the audio clock, and so does a hidden tab.
+
+A screen picks its track with `useSoundtrack(id)` or `<Soundtrack track={id} />` from `src/components/audio/Soundtrack.tsx`; the run page maps each phase with `phaseTrack` in `src/audio/select.ts`, and the arena switches between the calm track and the Bloodbath (first 60 seconds after the gong, and any fight the player is in) with `arenaTrack`. `pnpm audio:sampler out.mp3` renders a few seconds of every track to an MP3 with the same synths (headless Chromium and ffmpeg). The track list and licenses are in `CREDITS.md`.
+
 # Running It Locally
 
 The game runs on a local development server only. You will need Node.js 22 or newer, pnpm 10, and Docker. From the repository folder:

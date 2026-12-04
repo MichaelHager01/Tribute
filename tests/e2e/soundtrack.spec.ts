@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { freeRoll, phase, playRunToArena, signUp } from "./helpers";
+import { freeRoll, phase, playRunToArena, signUp, skipTrain } from "./helpers";
 
 const html = (page: Page) => page.locator("html");
 
@@ -42,6 +42,9 @@ test("soundtrack: waits for a click, follows each screen, and remembers mute and
   await expect(html(page)).toHaveAttribute("data-music", "reaping");
   await page.getByRole("button", { name: "Skip scene" }).click();
   await page.getByRole("button", { name: "Board the train to the Capitol" }).click();
+  await expect(phase(page)).toHaveAttribute("data-phase", "train");
+  await expect(html(page)).toHaveAttribute("data-music", "train");
+  await skipTrain(page);
   await expect(phase(page)).toHaveAttribute("data-phase", "training");
   await expect(html(page)).toHaveAttribute("data-music", "training");
 
