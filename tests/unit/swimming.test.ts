@@ -5,6 +5,7 @@ import {
   type ArenaEvent,
   type ArenaMap,
   type ArenaState,
+  canSwim,
   COUNTDOWN_TICKS,
   createArena,
   DROWN_DAMAGE,
@@ -44,7 +45,7 @@ function lakeMap(): ArenaMap {
   return { id: "test-lake", gamesNumber: 74, biome: "forest", width, height, tiles, center: { x: 8, y: 10 }, plates, shore, landmarks: [], cover: new Uint8Array(width * height), spaces: new Uint8Array(width * height), rooms: [] };
 }
 
-const entrant = (id: string, isPlayer: boolean, swimming = 0, extra: Partial<Entrant> = {}): Entrant => ({
+const entrant = (id: string, isPlayer: boolean, swimming = 1, extra: Partial<Entrant> = {}): Entrant => ({
   id,
   name: id,
   district: 7,
@@ -90,13 +91,28 @@ describe("water tiles", () => {
 });
 
 describe("swimming", () => {
-  it("lets any tribute walk into the water", () => {
-    const { map, s } = running([entrant("p", true)]);
+  it("lets a tribute with swimming skill walk into the water", () => {
+    const { map, s } = running([entrant("p", true, 1)]);
     const p = s.tributes[0];
     p.pos = { x: 15.2, y: 10.5 };
     for (let i = 0; i < 40; i++) stepArena(map, s, east);
     expect(inWater(map, p.pos)).toBe(true);
     expect(p.pos.x).toBeGreaterThan(16.2);
+  });
+
+  it("keeps tributes with no swimming skill out of the water entirely", () => {
+    expect(canSwim({ skills: {} })).toBe(false);
+    expect(canSwim({ skills: { swimming: 1 } })).toBe(true);
+    const { map, s } = running([entrant("p", true, 0)]);
+    const p = s.tributes[0];
+    p.pos = { x: 15.2, y: 10.5 };
+    for (let i = 0; i < 40; i++) stepArena(map, s, east);
+    expect(inWater(map, p.pos)).toBe(false);
+    expect(p.pos.x).toBeLessThan(16);
+    // Drinking from the shore still works.
+    p.thirst = 20;
+    stepArena(map, s, { interact: true });
+    expect(p.thirst).toBeGreaterThan(99);
   });
 
   it("is drastically slower than walking, and faster with each swimming level", () => {
@@ -114,18 +130,19 @@ describe("swimming", () => {
       for (let i = 0; i < 20; i++) stepArena(map, s, east);
       return p.pos.x - 3.5;
     })();
-    const d = [0, 1, 2, 3, 4, 5].map(distanceIn);
+    const d = [1, 2, 3, 4, 5].map(distanceIn);
     for (let i = 1; i < d.length; i++) expect(d[i]).toBeGreaterThan(d[i - 1]);
     expect(d[0] / walk).toBeCloseTo(SWIM_SPEED_BASE, 2);
-    expect(d[5] / walk).toBeCloseTo(SWIM_SPEED_BASE + 5 * SWIM_SPEED_PER_LEVEL, 2);
-    expect(d[0]).toBeLessThan(walk * 0.4);
-    expect(d[5]).toBeLessThan(walk);
+    expect(d[4] / walk).toBeCloseTo(SWIM_SPEED_BASE + 4 * SWIM_SPEED_PER_LEVEL, 2);
+    expect(d[0]).toBeLessThan(walk * 0.35);
+    expect(d[4]).toBeGreaterThan(walk * 0.85);
+    expect(d[4]).toBeLessThan(walk);
   });
 
   it("burns stamina, less with skill, and stamina doesn't come back in the water", () => {
-    expect(swimStaminaDrain({ skills: {} })).toBe(SWIM_STAMINA_DRAIN);
-    expect(swimStaminaDrain({ skills: { swimming: 5 } })).toBeCloseTo(SWIM_STAMINA_DRAIN - 5 * SWIM_DRAIN_PER_LEVEL);
-    expect(swimSpeedFactor({ skills: { swimming: 9 } })).toBeCloseTo(SWIM_SPEED_BASE + 5 * SWIM_SPEED_PER_LEVEL);
+    expect(swimStaminaDrain({ skills: { swimming: 1 } })).toBe(SWIM_STAMINA_DRAIN);
+    expect(swimStaminaDrain({ skills: { swimming: 5 } })).toBeCloseTo(SWIM_STAMINA_DRAIN - 4 * SWIM_DRAIN_PER_LEVEL);
+    expect(swimSpeedFactor({ skills: { swimming: 9 } })).toBeCloseTo(SWIM_SPEED_BASE + 4 * SWIM_SPEED_PER_LEVEL);
 
     const { map, s } = running([entrant("p", true)]);
     const p = s.tributes[0];
@@ -301,7 +318,7 @@ describe("computer tributes in the water", () => {
         player.hp = 100;
         stepArena(map, s);
       }
-      const swimmers = s.tributes.filter((t) => t.alive && !t.isPlayer);
+      const swimmers = s.tributes.filter((t) => t.alive && !t.isPlayer && canSwim(t));
       for (const t of swimmers) {
         t.pos = { ...rng.pick(water) };
         t.stamina = rng.range(5, t.maxStamina);
@@ -318,9 +335,38 @@ describe("computer tributes in the water", () => {
       }
       stranded += swimmers.filter((t) => t.alive && inWater(map, t.pos) && t.stamina < 20).length;
     }
-    expect(tested).toBeGreaterThan(50);
+    expect(tested).toBeGreaterThan(5);
     expect(drowned).toBe(0);
     expect(stranded).toBe(0);
+  }, 120_000);
+});
+
+describe("computer tributes with no swimming skill", () => {
+  it("never path through water or set foot in it across real Games", () => {
+    for (const [gamesNumber, seed] of [
+      [74, 3],
+      [76, 29],
+      [78, 5],
+    ] as const) {
+      const map = arenaMapFor(gamesNumber, seed);
+      const roster = generateRoster(seed, { district: 12, gender: "female" });
+      const s = createArena(map, seed, [
+        { id: "player", name: "P", district: 12, isPlayer: true, age: 16, build: "average", skills: {} },
+        ...roster.map((r) => ({ id: r.id, name: r.name, district: r.district, isPlayer: false, age: r.age, build: r.appearance.build, skills: r.trainedSkills, personality: r.personality })),
+      ]);
+      const landlubbers = s.tributes.filter((t) => !t.isPlayer && !canSwim(t));
+      expect(landlubbers.length).toBeGreaterThan(5);
+      for (const t of landlubbers) {
+        t.stamina = 1000;
+        expect(route(map, t, { x: map.width / 2, y: map.height / 2 })?.some((p) => tileAt(map, p.x, p.y) === Tile.Water) ?? false).toBe(false);
+      }
+      for (const t of landlubbers) t.stamina = t.maxStamina;
+      for (let i = 0; i < 20 * 60 * 3 && s.phase !== "over"; i++) {
+        s.tributes[0].hp = 100;
+        stepArena(map, s);
+        for (const t of landlubbers) if (t.alive) expect(inWater(map, t.pos)).toBe(false);
+      }
+    }
   }, 120_000);
 });
 

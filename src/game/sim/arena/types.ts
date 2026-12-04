@@ -13,7 +13,40 @@ export const CLOSE_IN_TICK = 19 * 60 * TICKS_PER_SECOND;
 export const CLOSE_IN_DURATION = 7 * 60 * TICKS_PER_SECOND;
 
 export type MeleeWeapon = "none" | "knife" | "spear" | "sword" | "axe" | "trident";
-export type ItemKind = Exclude<MeleeWeapon, "none"> | "bow" | "arrows" | "food" | "berries" | "backpack" | "medicine";
+export type ItemKind =
+  | Exclude<MeleeWeapon, "none">
+  | "bow"
+  | "arrows"
+  | "food"
+  | "berries"
+  | "backpack"
+  | "medicine"
+  | "bottle"
+  | "rope"
+  | "sleeping_bag";
+
+/** What's inside one backpack, rolled per Games when the arena is set up. */
+export type PackContents = { food: number; bottle: boolean; rope: boolean; sleepingBag: boolean; knife: boolean; medicine: number; arrows: number };
+
+/**
+ * Backpack odds, like Katniss's orange pack: always 1–3 rations; usually a water bottle, often rope
+ * and a sleeping bag; now and then a knife, a medicine kit, or a handful of arrows.
+ */
+export const PACK_ODDS = { food: [1, 3], bottle: 0.75, rope: 0.6, sleepingBag: 0.5, knife: 0.15, medicine: 0.12, arrows: 0.2, arrowCount: [3, 6] } as const;
+
+/** A water bottle holds three drinks; each restores this much thirst. It's filled at water with E. */
+export const BOTTLE_SIPS = 3;
+export const BOTTLE_SIP_THIRST = 35;
+
+/** Sleep: a full night's rest is 80% of the night asleep (72 s); less scales the next day's max stamina down to 50%. */
+export const FULL_SLEEP_TICKS = Math.round((DAY_TICKS - DAYLIGHT_TICKS) * 0.8);
+export const MIN_REST = 0.5;
+/** Hits on a sleeping tribute land 1.5x harder (the hit that wakes them). */
+export const SLEEP_HIT_BONUS = 1.5;
+/** Can't fall asleep within 5 s of being hit by another tribute. */
+export const SLEEP_HURT_LOCKOUT = 5 * TICKS_PER_SECOND;
+/** Health per tick lost to the cold at night in a cold arena unless asleep in a sleeping bag (0.15/s, ~13 HP a night). */
+export const COLD_DAMAGE = 0.0075;
 
 /** HP one medicine kit (or a sponsor's medicine) restores. */
 export const MEDICINE_HEAL = 40;
@@ -36,14 +69,14 @@ export const STAMINA_REGEN = 0.25;
 /** Stamina needed to start running again after running dry. */
 export const RUN_MIN_STAMINA = 15;
 /**
- * Swimming: water is passable for everyone but slow. Speed is 35% of walking at swimming 0,
- * +12% per level (95% at level 5). No running or attacking while swimming.
+ * Swimming: tributes with no swimming skill can't enter water at all. From level 1 it's slow:
+ * 30% of walking speed, +15% per level above 1 (90% at level 5). No running or attacking while swimming.
  */
-export const SWIM_SPEED_BASE = 0.35;
-export const SWIM_SPEED_PER_LEVEL = 0.12;
-/** Stamina per tick while swimming (8/s at swimming 0, 2/s at level 5); it doesn't regenerate in water. */
+export const SWIM_SPEED_BASE = 0.3;
+export const SWIM_SPEED_PER_LEVEL = 0.15;
+/** Stamina per tick while swimming (8/s at level 1, 2.4/s at level 5); it doesn't regenerate in water. */
 export const SWIM_STAMINA_DRAIN = 0.4;
-export const SWIM_DRAIN_PER_LEVEL = 0.06;
+export const SWIM_DRAIN_PER_LEVEL = 0.07;
 /** Health per tick lost while in water with no stamina left (6/s): drowning. */
 export const DROWN_DAMAGE = 0.3;
 /** Computer tributes in the water head for land once stamina drops below this. */
@@ -89,6 +122,18 @@ export type ArenaTribute = {
   medicine: number;
   /** Up (or on the way up or down) a tree. */
   tree?: TreeClimb;
+  /** Water bottle: whether they have one and how many drinks are in it (0–BOTTLE_SIPS). */
+  hasBottle: boolean;
+  water: number;
+  rope: boolean;
+  sleepingBag: boolean;
+  asleep: boolean;
+  /** Ticks asleep since dusk; turned into `rest` at dawn. */
+  sleptTicks: number;
+  /** Today's max stamina as a fraction of maxStamina (MIN_REST–1), set at dawn from last night's sleep. */
+  rest: number;
+  /** Last tick another tribute hit this one. */
+  hurtAt?: number;
   equipped: "melee" | "bow";
   skills: Partial<Record<SkillId, number>>;
   speed: number;
@@ -107,7 +152,9 @@ export type ArenaTribute = {
     personality: Personality;
     thinkIn: number;
     goal?: Vec2;
-    goalKind?: "loot" | "water" | "food" | "hunt" | "flee" | "wander" | "converge" | "land" | "rest";
+    goalKind?: "loot" | "water" | "food" | "hunt" | "flee" | "wander" | "converge" | "land" | "rest" | "sleep";
+    /** Decided at dusk: stays up through the night to hunt instead of sleeping. */
+    nightOwl?: boolean;
     path: Vec2[];
     targetId?: string;
     repathIn: number;
@@ -117,7 +164,7 @@ export type ArenaTribute = {
   };
 };
 
-export type ArenaItem = { id: number; kind: ItemKind; pos: Vec2; amount: number };
+export type ArenaItem = { id: number; kind: ItemKind; pos: Vec2; amount: number; contents?: PackContents };
 
 /** `overTrees`: shot from up a tree, so it flies over the canopy instead of stopping at it. */
 export type Projectile = { id: number; ownerId: string; pos: Vec2; vel: Vec2; ttl: number; damage: number; overTrees?: boolean };
@@ -163,5 +210,9 @@ export type PlayerInput = {
   heal?: boolean;
   /** Climb the tree within reach, or climb down. */
   climb?: boolean;
+  /** Drink from the water bottle. */
+  drink?: boolean;
+  /** Lie down to sleep (night only), or wake up. */
+  sleep?: boolean;
   equip?: "melee" | "bow";
 };

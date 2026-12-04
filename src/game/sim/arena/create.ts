@@ -3,7 +3,7 @@ import { getTrait } from "@/content/traits";
 import { Rng } from "../rng";
 import type { Vec2 } from "../state";
 import { type ArenaMap, walkableAt } from "./map";
-import { type ArenaItem, type ArenaState, type ArenaTribute, GONG_REACTION_TICKS, type ItemKind, type Personality } from "./types";
+import { type ArenaItem, type ArenaState, type ArenaTribute, GONG_REACTION_TICKS, type ItemKind, PACK_ODDS, type PackContents, type Personality } from "./types";
 
 export type Entrant = {
   id: string;
@@ -45,6 +45,18 @@ function spot(map: ArenaMap, rng: Rng, center: Vec2, minR: number, maxR: number)
   return { x: center.x, y: center.y + 3 };
 }
 
+export function rollPack(rng: Rng): PackContents {
+  return {
+    food: rng.int(PACK_ODDS.food[0], PACK_ODDS.food[1]),
+    bottle: rng.chance(PACK_ODDS.bottle),
+    rope: rng.chance(PACK_ODDS.rope),
+    sleepingBag: rng.chance(PACK_ODDS.sleepingBag),
+    knife: rng.chance(PACK_ODDS.knife),
+    medicine: rng.chance(PACK_ODDS.medicine) ? 1 : 0,
+    arrows: rng.chance(PACK_ODDS.arrows) ? rng.int(PACK_ODDS.arrowCount[0], PACK_ODDS.arrowCount[1]) : 0,
+  };
+}
+
 export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], opts: { fast?: boolean } = {}): ArenaState {
   const rng = new Rng(seed);
   // Shuffle launch plates so nobody, the player included, always stands beside the same tributes.
@@ -79,6 +91,13 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], op
       arrows: 0,
       food: 0,
       medicine: 0,
+      hasBottle: false,
+      water: 0,
+      rope: false,
+      sleepingBag: false,
+      asleep: false,
+      sleptTicks: 0,
+      rest: 1,
       equipped: "melee",
       skills: stats.skills,
       speed: stats.speed,
@@ -95,7 +114,10 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], op
 
   const items: ArenaItem[] = [];
   let nextId = 1;
-  const add = (kind: ItemKind, pos: Vec2, amount = 1) => items.push({ id: nextId++, kind, pos, amount });
+  // Pack contents come from their own stream so they never shift where everything else lands.
+  const packRng = new Rng((seed ^ 0x5eed_ba9) >>> 0);
+  const add = (kind: ItemKind, pos: Vec2, amount = 1) =>
+    items.push({ id: nextId++, kind, pos, amount, ...(kind === "backpack" ? { contents: rollPack(packRng) } : {}) });
   const mouth = { x: map.center.x, y: map.center.y + 2 };
 
   // The best weapons and packs sit at the mouth of the Cornucopia; items get worse farther out.

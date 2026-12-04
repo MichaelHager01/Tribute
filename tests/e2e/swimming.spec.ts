@@ -53,7 +53,7 @@ test("swimming: slow water, stamina drain, drowning warning, and back to land", 
   await page.getByRole("button", { name: /Skip preview/ }).click({ timeout: 15_000 }).catch(() => {});
   await expect(page.getByTestId("countdown")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("countdown")).toHaveCount(0, { timeout: 20_000 });
-  await expect(page.getByText(/water: swim/i)).toBeVisible();
+  await expect(page.getByTestId("arena-help")).toContainText("Water needs swimming skill");
 
   const backToLand = await wadeIn(page);
   const swim = page.getByTestId("hud-swimming");

@@ -1,14 +1,18 @@
 import { Rng } from "../rng";
 import type { Vec2 } from "../state";
-import { type ArenaMap, inWater, isPassable, nearWater, Tile, tileAt, walkableAt } from "./map";
+import { BIOMES } from "./biomes";
+import { type ArenaMap, inCover, inWater, isWalkable, nearWater, Tile, tileAt, walkableAt } from "./map";
 import { findPath, lineOfSight, nearestWalkable } from "./pathfinding";
 import { hiddenTribute, perceives, roomAt, spaceAt } from "./perception";
-import { advanceClimb, FALL_DAMAGE_SHARE, isClimbing, isInTree, leaveTree, sameTree, startClimb, startDescent, treeOf, underCanopy } from "./trees";
+import { advanceClimb, FALL_DAMAGE_SHARE, isClimbing, isInTree, leaveTree, sameTree, startClimb, startDescent, treeInReach, treeOf, underCanopy } from "./trees";
 import {
   type ArenaItem,
   type ArenaState,
   type ArenaTribute,
+  BOTTLE_SIP_THIRST,
+  BOTTLE_SIPS,
   BOW,
+  COLD_DAMAGE,
   CLOSE_IN_DURATION,
   CLOSE_IN_TICK,
   CONVERGE_TICK,
@@ -16,13 +20,18 @@ import {
   DAY_TICKS,
   DAYLIGHT_TICKS,
   DROWN_DAMAGE,
+  FULL_SLEEP_TICKS,
+  type ItemKind,
   MEDICINE_HEAL,
   MELEE,
+  MIN_REST,
   type PlayerInput,
   RETALIATE_TICKS,
   RUN_MIN_STAMINA,
   RUN_SPEED,
   RUN_STAMINA_DRAIN,
+  SLEEP_HIT_BONUS,
+  SLEEP_HURT_LOCKOUT,
   STAMINA_REGEN,
   SWIM_DRAIN_PER_LEVEL,
   SWIM_PLAN_STAMINA,
@@ -37,6 +46,8 @@ const THIRST_PER_TICK = 100 / (DAY_TICKS * 1.4);
 const FOOT = 0.28;
 const PICKUP_REACH = 1.1;
 const THINK_EVERY = 8;
+/** Chance a computer tribute stays up all night to hunt, by personality. */
+const NIGHT_OWL_ODDS = { career: 0.5, opportunist: 0.3, loner: 0.1, survivalist: 0.05 } as const;
 
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 const angleTo = (a: Vec2, b: Vec2) => Math.atan2(b.y - a.y, b.x - a.x);
@@ -60,22 +71,50 @@ export function aliveCount(state: ArenaState): number {
   return state.tributes.reduce((n, t) => n + (t.alive ? 1 : 0), 0);
 }
 
-const passableAt = (map: ArenaMap, x: number, y: number) => isPassable(tileAt(map, x, y));
-
-function canWalk(map: ArenaMap, x: number, y: number): boolean {
-  return (
-    passableAt(map, x - FOOT, y - FOOT) && passableAt(map, x + FOOT, y - FOOT) && passableAt(map, x - FOOT, y + FOOT) && passableAt(map, x + FOOT, y + FOOT)
-  );
+/** Tributes with no swimming skill can't go into water at all. */
+export function canSwim(t: Pick<ArenaTribute, "skills">): boolean {
+  return (t.skills.swimming ?? 0) >= 1;
 }
+
+function canWalk(map: ArenaMap, t: ArenaTribute, x: number, y: number): boolean {
+  // Someone already in the water (however they got there) can always swim out.
+  const swims = canSwim(t) || inWater(map, t.pos);
+  const ok = (px: number, py: number) => {
+    const tile = tileAt(map, px, py);
+    return isWalkable(tile) || (swims && tile === Tile.Water);
+  };
+  return ok(x - FOOT, y - FOOT) && ok(x + FOOT, y - FOOT) && ok(x - FOOT, y + FOOT) && ok(x + FOOT, y + FOOT);
+}
+
+const swimLevel = (t: Pick<ArenaTribute, "skills">) => Math.max(1, Math.min(5, t.skills.swimming ?? 0));
 
 /** Fraction of walking speed in water for a tribute's swimming level. */
 export function swimSpeedFactor(t: Pick<ArenaTribute, "skills">): number {
-  return SWIM_SPEED_BASE + SWIM_SPEED_PER_LEVEL * Math.min(5, t.skills.swimming ?? 0);
+  return SWIM_SPEED_BASE + SWIM_SPEED_PER_LEVEL * (swimLevel(t) - 1);
 }
 
 /** Stamina burned per tick in water for a tribute's swimming level. */
 export function swimStaminaDrain(t: Pick<ArenaTribute, "skills">): number {
-  return SWIM_STAMINA_DRAIN - SWIM_DRAIN_PER_LEVEL * Math.min(5, t.skills.swimming ?? 0);
+  return SWIM_STAMINA_DRAIN - SWIM_DRAIN_PER_LEVEL * (swimLevel(t) - 1);
+}
+
+/** Today's max stamina: last night's sleep sets it between 50% and 100%. */
+export function staminaCap(t: Pick<ArenaTribute, "maxStamina" | "rest">): number {
+  return t.maxStamina * t.rest;
+}
+
+/** Next-day rest from ticks slept last night: 50% with no sleep, rising linearly to 100% at a full night. */
+export function restFromSleep(sleptTicks: number): number {
+  return MIN_REST + (1 - MIN_REST) * Math.min(1, sleptTicks / FULL_SLEEP_TICKS);
+}
+
+export function coldArena(map: ArenaMap): boolean {
+  return BIOMES[map.biome]?.coldNights ?? false;
+}
+
+/** Losing health to the cold right now: a cold arena at night, unless asleep in a sleeping bag. */
+export function isFreezing(map: ArenaMap, state: Pick<ArenaState, "tick" | "phase">, t: Pick<ArenaTribute, "asleep" | "sleepingBag">): boolean {
+  return state.phase === "running" && coldArena(map) && isNight(state.tick) && !(t.asleep && t.sleepingBag);
 }
 
 /** True while a tribute is in the water with no stamina left: losing health until they reach land. */
@@ -89,11 +128,11 @@ function move(map: ArenaMap, t: ArenaTribute, dx: number, dy: number): boolean {
   dx *= slow;
   dy *= slow;
   let moved = false;
-  if (dx && canWalk(map, t.pos.x + dx, t.pos.y)) {
+  if (dx && canWalk(map, t, t.pos.x + dx, t.pos.y)) {
     t.pos.x += dx;
     moved = true;
   }
-  if (dy && canWalk(map, t.pos.x, t.pos.y + dy)) {
+  if (dy && canWalk(map, t, t.pos.x, t.pos.y + dy)) {
     t.pos.y += dy;
     moved = true;
   }
@@ -108,8 +147,13 @@ function speedOf(map: ArenaMap, t: ArenaTribute): number {
 
 function damage(state: ArenaState, target: ArenaTribute, amount: number, attacker?: ArenaTribute) {
   if (!target.alive) return;
+  if (attacker && target.asleep) {
+    amount *= SLEEP_HIT_BONUS;
+    wake(state, target, "You wake to a blow!");
+  }
   target.hp -= amount;
   target.hurtTicks = 6;
+  if (attacker) target.hurtAt = state.tick;
   state.events.push({ type: "hit", targetId: target.id, attackerId: attacker?.id, damage: Math.round(amount) });
   if (attacker && !target.isPlayer) {
     target.ai.attackedBy = attacker.id;
@@ -157,6 +201,10 @@ function kill(state: ArenaState, t: ArenaTribute, cause: string, killer?: ArenaT
   if (t.arrows > 0) drop(state, t, "arrows", t.arrows);
   if (t.food > 0) drop(state, t, "food", t.food);
   if (t.medicine > 0) drop(state, t, "medicine", t.medicine);
+  if (t.hasBottle) drop(state, t, "bottle", t.water);
+  if (t.rope) drop(state, t, "rope");
+  if (t.sleepingBag) drop(state, t, "sleeping_bag");
+  t.asleep = false;
   state.events.push({ type: "cannon", tributeId: t.id, name: t.name, district: t.district, cause, killerId: killer?.id });
 }
 
@@ -215,7 +263,52 @@ function fleeingCenter(map: ArenaMap, t: ArenaTribute): boolean {
   return t.moving && angleDiff(t.heading, angleTo(map.center, t.pos)) < 1.2;
 }
 
+/**
+ * Opens a backpack: keeps what the tribute can use and leaves duplicates (a second bottle, a knife
+ * when they hold something better) on the ground. Returns a summary of the contents.
+ */
+function openPack(state: ArenaState, t: ArenaTribute, item: ArenaItem): string {
+  const c = item.contents ?? { food: 2, bottle: false, rope: false, sleepingBag: false, knife: false, medicine: 0, arrows: 0 };
+  const found: string[] = [`${c.food} ration${c.food === 1 ? "" : "s"}`];
+  const spill: ItemKind[] = [];
+  t.food += c.food;
+  if (c.bottle) {
+    found.push("a water bottle (empty)");
+    if (t.hasBottle) spill.push("bottle");
+    else {
+      t.hasBottle = true;
+      t.water = 0;
+    }
+  }
+  if (c.rope) {
+    found.push("rope");
+    if (t.rope) spill.push("rope");
+    t.rope = true;
+  }
+  if (c.sleepingBag) {
+    found.push("a sleeping bag");
+    if (t.sleepingBag) spill.push("sleeping_bag");
+    t.sleepingBag = true;
+  }
+  if (c.knife) {
+    found.push("a knife");
+    if (MELEE.knife.rank > MELEE[t.melee].rank) t.melee = "knife";
+    else spill.push("knife");
+  }
+  if (c.medicine > 0) {
+    found.push("a medicine kit");
+    t.medicine += c.medicine;
+  }
+  if (c.arrows > 0) {
+    found.push(`${c.arrows} arrows`);
+    t.arrows += c.arrows;
+  }
+  for (const kind of spill) drop(state, t, kind, 0);
+  return `Backpack: ${found.join(", ")}.`;
+}
+
 function pickUp(state: ArenaState, t: ArenaTribute, item: ArenaItem): boolean {
+  let note: string | undefined;
   switch (item.kind) {
     case "bow":
       if (t.hasBow) return false;
@@ -232,11 +325,23 @@ function pickUp(state: ArenaState, t: ArenaTribute, item: ArenaItem): boolean {
       t.hunger = Math.min(100, t.hunger + 18);
       break;
     case "backpack":
-      t.food += 2;
-      if (t.hasBow) t.arrows += 3;
+      note = openPack(state, t, item);
       break;
     case "medicine":
       t.medicine += item.amount;
+      break;
+    case "bottle":
+      if (t.hasBottle) return false;
+      t.hasBottle = true;
+      t.water = item.amount;
+      break;
+    case "rope":
+      if (t.rope) return false;
+      t.rope = true;
+      break;
+    case "sleeping_bag":
+      if (t.sleepingBag) return false;
+      t.sleepingBag = true;
       break;
     default:
       if (MELEE[item.kind].rank <= MELEE[t.melee].rank && t.melee !== "none") return false;
@@ -245,6 +350,7 @@ function pickUp(state: ArenaState, t: ArenaTribute, item: ArenaItem): boolean {
   }
   state.items = state.items.filter((i) => i !== item);
   state.events.push({ type: "pickup", tributeId: t.id, kind: item.kind, amount: item.amount });
+  if (note && t.isPlayer) state.events.push({ type: "message", text: note });
   return true;
 }
 
@@ -264,7 +370,12 @@ function nearestItem(state: ArenaState, pos: Vec2, maxD: number, filter: (i: Are
 function wantsItem(t: ArenaTribute, i: ArenaItem): boolean {
   if (i.kind === "bow") return !t.hasBow;
   if (i.kind === "arrows") return t.hasBow || t.arrows < 6;
-  if (i.kind === "food" || i.kind === "backpack") return true;
+  if (i.kind === "food") return true;
+  // Packs are closed until opened: worth grabbing while missing any of the usual gear or short on food.
+  if (i.kind === "backpack") return !t.hasBottle || !t.rope || !t.sleepingBag || t.food < 2;
+  if (i.kind === "bottle") return !t.hasBottle;
+  if (i.kind === "rope") return !t.rope;
+  if (i.kind === "sleeping_bag") return !t.sleepingBag;
   if (i.kind === "berries") return t.hunger < 85;
   if (i.kind === "medicine") return t.medicine < 3;
   return MELEE[i.kind].rank > MELEE[t.melee].rank;
@@ -276,6 +387,65 @@ function applyMedicine(t: ArenaTribute): boolean {
   t.medicine--;
   t.hp = Math.min(t.maxHp, t.hp + MEDICINE_HEAL);
   return true;
+}
+
+/** One drink from the water bottle. */
+function drinkBottle(t: ArenaTribute): boolean {
+  if (!t.hasBottle || t.water <= 0 || t.thirst >= 100) return false;
+  t.water--;
+  t.thirst = Math.min(100, t.thirst + BOTTLE_SIP_THIRST);
+  return true;
+}
+
+/** Drinking at the water also tops up the bottle. */
+function drinkAtWater(t: ArenaTribute): boolean {
+  const filled = t.hasBottle && t.water < BOTTLE_SIPS;
+  t.thirst = 100;
+  if (t.hasBottle) t.water = BOTTLE_SIPS;
+  return filled;
+}
+
+/** Why a tribute can't lie down to sleep right now, or null if they can. */
+function sleepBlocker(map: ArenaMap, state: ArenaState, t: ArenaTribute): string | null {
+  if (state.phase !== "running" || !isNight(state.tick)) return "You can only sleep at night.";
+  if (inWater(map, t.pos)) return "You can't sleep in the water.";
+  if (isClimbing(t)) return "Not while you're climbing.";
+  if (isInTree(t) && !t.rope) return "You need rope to tie yourself to a branch before you can sleep up here.";
+  if (t.hurtAt !== undefined && state.tick - t.hurtAt < SLEEP_HURT_LOCKOUT) return "You're too shaken to sleep. You were just hurt.";
+  return null;
+}
+
+function fallAsleep(t: ArenaTribute) {
+  t.asleep = true;
+  t.moving = false;
+  t.sprinting = false;
+  t.ai.path = [];
+}
+
+function wake(state: ArenaState, t: ArenaTribute, text: string) {
+  if (!t.asleep) return;
+  t.asleep = false;
+  if (t.isPlayer) state.events.push({ type: "message", text });
+}
+
+/** The nearest spot within reach to bed down unseen: hiding cover, a cave, or (with `trees`) the foot of a climbable tree. */
+function nearestHideout(map: ArenaMap, pos: Vec2, maxRadius = 12, trees = false): Vec2 | null {
+  const px = Math.floor(pos.x);
+  const py = Math.floor(pos.y);
+  let best: Vec2 | null = null;
+  let bestD = Infinity;
+  for (let dy = -maxRadius; dy <= maxRadius; dy++) {
+    for (let dx = -maxRadius; dx <= maxRadius; dx++) {
+      const c = { x: px + dx + 0.5, y: py + dy + 0.5 };
+      if (!walkableAt(map, c.x, c.y) || !(inCover(map, c) || roomAt(map, c)?.kind === "cave" || (trees && treeInReach(map, c)))) continue;
+      const d = dist(pos, c);
+      if (d < bestD) {
+        best = c;
+        bestD = d;
+      }
+    }
+  }
+  return best;
 }
 
 function eat(t: ArenaTribute): boolean {
@@ -305,7 +475,7 @@ export function route(map: ArenaMap, t: ArenaTribute, goal: Vec2, budget = 5000)
   const land = findPath(map, t.pos, goal, budget);
   const swimming = inWater(map, t.pos);
   const fresh = swimming || t.stamina >= SWIM_PLAN_STAMINA;
-  if (!fresh || (land && (t.skills.swimming ?? 0) < 2)) return land;
+  if (!canSwim(t) || !fresh || (land && (t.skills.swimming ?? 0) < 2)) return land;
   const path = findPath(map, t.pos, goal, budget, true);
   if (!path) return land;
   const waterTiles = path.reduce((n, p) => n + (tileAt(map, p.x, p.y) === Tile.Water ? 1 : 0), 0);
@@ -392,7 +562,8 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
 
   if (t.hunger < 55) eat(t);
   if (t.hp < 50) applyMedicine(t);
-  if (isInTree(t)) return thinkInTree(state, rng, t, enemies, converge);
+  if (t.thirst < 60) drinkBottle(t);
+  if (isInTree(t)) return thinkInTree(map, state, rng, t, enemies, converge);
 
   if (inWater(map, t.pos) && t.stamina < SWIM_TURN_BACK_STAMINA) return headForLand(map, t);
 
@@ -454,7 +625,23 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
     if (cave) return;
   }
 
-  if (t.thirst < (directive === "water" ? 85 : 45) && t.ai.goalKind !== "water") {
+  // Night: most bed down somewhere hidden; night owls stay up to hunt and pay for it tomorrow.
+  if (night && !converge && !t.ai.nightOwl && t.thirst > 30 && t.hunger > 20 && !sleepBlocker(map, state, t) && !(nearest && dist(t.pos, nearest.pos) < 5)) {
+    // With rope and some climbing skill, the safest bed is up a tree.
+    const treeBed = t.rope && (t.skills.climbing ?? 0) >= 1;
+    if (treeBed && climbAndStay(map, rng, t, state.tick, 90, 120)) return;
+    const hidden = inCover(map, t.pos) || roomAt(map, t.pos)?.kind === "cave";
+    if (hidden || (t.ai.goalKind === "sleep" && t.ai.path.length === 0)) return fallAsleep(t);
+    if (t.ai.goalKind !== "sleep") {
+      const spot = nearestHideout(map, t.pos, 12, treeBed);
+      if (!spot) return fallAsleep(t);
+      return setGoal(map, t, spot, "sleep");
+    }
+    return;
+  }
+
+  const thirsty = directive === "water" ? 85 : t.hasBottle && t.water === 0 ? 65 : 45;
+  if (t.thirst < thirsty && t.water === 0 && t.ai.goalKind !== "water") {
     let best = map.shore[0];
     for (const s of map.shore) if (dist(t.pos, s) < dist(t.pos, best)) best = s;
     return setGoal(map, t, best, "water");
@@ -511,7 +698,7 @@ function climbAndStay(map: ArenaMap, rng: Rng, t: ArenaTribute, tick: number, mi
 }
 
 /** Up a tree: fight anyone in the same tree, shoot down with a bow, otherwise stay hidden until it's safe. */
-function thinkInTree(state: ArenaState, rng: Rng, t: ArenaTribute, enemies: ArenaTribute[], converge: boolean) {
+function thinkInTree(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute, enemies: ArenaTribute[], converge: boolean) {
   t.ai.path = [];
   const climber = enemies.find((o) => sameTree(t, o));
   const below = t.hasBow && t.arrows > 0 ? enemies.find((o) => dist(t.pos, o.pos) <= 9) : undefined;
@@ -520,6 +707,11 @@ function thinkInTree(state: ArenaState, rng: Rng, t: ArenaTribute, enemies: Aren
   if (target) return;
   const threatened = enemies.some((o) => dist(t.pos, o.pos) < 10);
   const needs = t.thirst < 30 || t.hunger < 25;
+  // Bedtime up here takes rope; without it, climb down to sleep once nobody's near.
+  if (isNight(state.tick) && !converge && !t.ai.nightOwl && !needs) {
+    if (!sleepBlocker(map, state, t)) return fallAsleep(t);
+    if (!t.rope && !threatened) return startDescent(t, rng);
+  }
   if (!converge && !needs && (threatened || t.hp < 60 || state.tick < (t.tree?.until ?? 0))) return;
   startDescent(t, rng);
 }
@@ -574,8 +766,8 @@ function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   // Pick up anything useful underfoot, drink when at the water.
   const item = nearestItem(state, t.pos, 0.8, (i) => wantsItem(t, i));
   if (item) pickUp(state, t, item);
-  if (t.thirst < 85 && nearWater(map, t.pos)) {
-    t.thirst = 100;
+  if ((t.thirst < 85 || (t.hasBottle && t.water < BOTTLE_SIPS)) && nearWater(map, t.pos)) {
+    drinkAtWater(t);
     if (t.ai.goalKind === "water") {
       t.ai.goal = undefined;
       t.ai.path = [];
@@ -602,6 +794,30 @@ function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
 // --- Player --------------------------------------------------------------------------------
 
 function drivePlayer(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute, input: PlayerInput) {
+  if (t.asleep) {
+    t.moving = false;
+    t.sprinting = false;
+    if (input.sleep) wake(state, t, "You get up.");
+    return;
+  }
+  if (input.sleep) {
+    const blocker = sleepBlocker(map, state, t);
+    if (blocker) state.events.push({ type: "message", text: blocker });
+    else {
+      fallAsleep(t);
+      state.events.push({
+        type: "message",
+        text: isInTree(t)
+          ? `You rope yourself to a branch${t.sleepingBag ? " and pull your sleeping bag around you" : ""}. Z to get up.`
+          : t.sleepingBag
+            ? "You curl up in your sleeping bag. Z to get up."
+            : coldArena(map)
+              ? "You lie down on the cold ground. Z to get up."
+              : "You lie down to sleep. Z to get up.",
+      });
+      return;
+    }
+  }
   if (input.aim !== undefined) t.angle = input.aim;
   if (input.equip) t.equipped = input.equip === "bow" && t.hasBow ? "bow" : "melee";
   const mx = input.move?.x ?? 0;
@@ -637,13 +853,17 @@ function drivePlayer(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute
     if (applyMedicine(t)) state.events.push({ type: "message", text: `You patch yourself up. +${MEDICINE_HEAL} health.` });
     else state.events.push({ type: "message", text: t.medicine > 0 ? "You're not hurt." : "You have no medicine." });
   }
+  if (input.drink) {
+    if (drinkBottle(t)) state.events.push({ type: "message", text: `You drink from your bottle. ${t.water} of ${BOTTLE_SIPS} left.` });
+    else state.events.push({ type: "message", text: !t.hasBottle ? "You have no water bottle." : t.water <= 0 ? "Your bottle is empty. Fill it at water with E." : "You're not thirsty." });
+  }
   if (input.interact && !t.tree) {
     const item = nearestItem(state, t.pos, PICKUP_REACH);
     if (item && pickUp(state, t, item)) return;
-    if (item) state.events.push({ type: "message", text: "You already have something better." });
+    if (item) state.events.push({ type: "message", text: ["bottle", "rope", "sleeping_bag", "bow"].includes(item.kind) ? "You already have one." : "You already have something better." });
     else if (nearWater(map, t.pos)) {
-      t.thirst = 100;
-      state.events.push({ type: "message", text: "You drink." });
+      const filled = drinkAtWater(t);
+      state.events.push({ type: "message", text: filled ? "You drink and fill your water bottle." : "You drink." });
     }
   }
 }
@@ -678,6 +898,30 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
     if (victims.length > 0) kill(state, victims[rng.int(0, victims.length - 1)], "Eliminated by the dev fast-Games option");
   }
 
+  const tod = state.tick % DAY_TICKS;
+  if (state.phase === "running" && tod === DAYLIGHT_TICKS) {
+    // Dusk: last night's sleep is counted from here; each computer tribute decides whether to stay up.
+    for (const t of state.tributes) {
+      t.sleptTicks = 0;
+      const directive = state.directives?.[t.id];
+      const owlOdds = directive === "hunt" ? 1 : directive === "hide" ? 0 : NIGHT_OWL_ODDS[t.ai.personality];
+      t.ai.nightOwl = !t.isPlayer && rng.chance(owlOdds);
+    }
+    state.events.push({ type: "message", text: coldArena(map) ? "Night falls, and it's getting cold. Z to sleep." : "Night falls. Z to sleep." });
+  } else if (state.phase === "running" && tod === 0) {
+    // Dawn: everyone wakes, and last night's sleep sets today's max stamina.
+    for (const t of state.tributes) {
+      if (!t.alive) continue;
+      t.rest = restFromSleep(t.sleptTicks);
+      t.stamina = Math.min(t.stamina, staminaCap(t));
+      if (t.isPlayer) {
+        const pct = Math.round(t.rest * 100);
+        state.events.push({ type: "message", text: pct >= 100 ? "Dawn. You slept well: full stamina today." : `Dawn. ${t.sleptTicks === 0 ? "No sleep" : "A short night"}: max stamina ${pct}% today.` });
+      }
+      t.asleep = false;
+    }
+  }
+
   for (const t of state.tributes) {
     if (!t.alive) continue;
     if (t.cooldown > 0) t.cooldown--;
@@ -689,6 +933,7 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
     if (climb === "busy") {
       // Climbing takes both hands: nothing else until they're up or down.
     } else if (t.isPlayer) drivePlayer(map, state, rng, t, input);
+    else if (t.asleep) t.moving = false;
     else if (state.phase === "running" && !state.fast) {
       if (--t.ai.thinkIn <= 0) {
         t.ai.thinkIn = THINK_EVERY;
@@ -700,22 +945,43 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
 
     // Needs.
     if (state.phase === "running") {
-      t.hunger = Math.max(0, t.hunger - HUNGER_PER_TICK * (t.sprinting ? 1.5 : 1));
-      t.thirst = Math.max(0, t.thirst - THIRST_PER_TICK * (t.sprinting ? 1.8 : 1));
+      const pace = t.asleep ? 0.5 : 1;
+      t.hunger = Math.max(0, t.hunger - HUNGER_PER_TICK * pace * (t.sprinting ? 1.5 : 1));
+      t.thirst = Math.max(0, t.thirst - THIRST_PER_TICK * pace * (t.sprinting ? 1.8 : 1));
+      if (t.asleep) t.sleptTicks++;
       if (t.hunger <= 0) damage(state, t, 0.03);
       if (t.thirst <= 0) damage(state, t, 0.06);
-      if (t.hp < t.maxHp && t.hunger > 40 && t.thirst > 40 && t.hurtTicks === 0) t.hp = Math.min(t.maxHp, t.hp + 0.015);
-      if (state.safeRadius < Infinity && dist(t.pos, map.center) > state.safeRadius) damage(state, t, 0.4);
+      const freezing = isFreezing(map, state, t);
+      if (t.hp < t.maxHp && t.hunger > 40 && t.thirst > 40 && t.hurtTicks === 0 && !freezing) t.hp = Math.min(t.maxHp, t.hp + 0.015);
+      const burning = state.safeRadius < Infinity && dist(t.pos, map.center) > state.safeRadius;
+      if (burning) {
+        wake(state, t, "You wake to smoke and fire!");
+        damage(state, t, 0.4);
+      }
       const drowning = isDrowning(map, t);
       if (drowning) damage(state, t, DROWN_DAMAGE);
+      if (freezing && t.alive) {
+        // The cold wears on quietly: no flinch, and it doesn't count as being hurt for sleep.
+        t.hp -= COLD_DAMAGE;
+        if (t.hp <= 0) kill(state, t, "Froze to death");
+      }
       if (!t.alive) {
-        t.causeOfDeath = drowning ? "Drowned" : t.thirst <= 0 ? "Thirst" : t.hunger <= 0 ? "Starvation" : "Caught by the Gamemakers' fire";
+        t.causeOfDeath = drowning
+          ? "Drowned"
+          : t.thirst <= 0
+            ? "Thirst"
+            : t.hunger <= 0
+              ? "Starvation"
+              : burning
+                ? "Caught by the Gamemakers' fire"
+                : "Froze to death";
         const cannon = state.events.findLast((e) => e.type === "cannon" && e.tributeId === t.id);
         if (cannon && cannon.type === "cannon") cannon.cause = t.causeOfDeath;
       }
     }
     if (state.phase === "running" && inWater(map, t.pos)) t.stamina = Math.max(0, t.stamina - swimStaminaDrain(t));
-    else t.stamina = t.sprinting ? Math.max(0, t.stamina - RUN_STAMINA_DRAIN) : Math.min(t.maxStamina, t.stamina + STAMINA_REGEN);
+    else if (t.sprinting) t.stamina = Math.max(0, t.stamina - RUN_STAMINA_DRAIN);
+    else if (t.stamina < staminaCap(t)) t.stamina = Math.min(staminaCap(t), t.stamina + STAMINA_REGEN);
   }
 
   // Arrows.

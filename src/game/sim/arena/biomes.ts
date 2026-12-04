@@ -18,6 +18,8 @@ export type BiomeRules = {
   /** Its Tree tiles are real trees a tribute can climb (not cacti or buildings). */
   climbable: boolean;
   labels: { forest: string; lake: string; stream: string; field: string; cave: string };
+  /** Nights get cold here: anyone not asleep in a sleeping bag slowly loses health. */
+  coldNights: boolean;
 };
 
 export const BIOMES: Record<BiomeId, BiomeRules> = {
@@ -29,6 +31,7 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     coverPatches: [7, 10],
     climbable: true,
     labels: { forest: "Forest", lake: "Lake", stream: "Stream", field: "Grain field", cave: "Cave" },
+    coldNights: true,
   },
   pine: {
     trees: { mode: "noise", inner: 0.22, outer: 0.46, passes: 2 },
@@ -38,6 +41,7 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     coverPatches: [6, 9],
     climbable: true,
     labels: { forest: "Pine forest", lake: "Frozen lake", stream: "Creek", field: "Juniper scrub", cave: "Ice cave" },
+    coldNights: true,
   },
   desert: {
     trees: { mode: "noise", inner: 0.03, outer: 0.09, passes: 0 },
@@ -47,6 +51,7 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     coverPatches: [5, 8],
     climbable: false,
     labels: { forest: "Cactus flats", lake: "Oasis", stream: "", field: "Dry scrub", cave: "Sandstone cave" },
+    coldNights: true,
   },
   swamp: {
     trees: { mode: "noise", inner: 0.2, outer: 0.42, passes: 2 },
@@ -56,6 +61,7 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     coverPatches: [9, 13],
     climbable: true,
     labels: { forest: "Cypress grove", lake: "Black pond", stream: "Bayou", field: "Reed beds", cave: "Sunken cave" },
+    coldNights: false,
   },
   jungle: {
     trees: { mode: "noise", inner: 0.3, outer: 0.51, passes: 2 },
@@ -65,6 +71,7 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     coverPatches: [10, 14],
     climbable: true,
     labels: { forest: "Jungle", lake: "Lagoon", stream: "River", field: "Fern beds", cave: "Temple cave" },
+    coldNights: false,
   },
   city: {
     trees: { mode: "blocks", block: 9, street: 3, rubble: 0.18 },
@@ -74,5 +81,6 @@ export const BIOMES: Record<BiomeId, BiomeRules> = {
     coverPatches: [6, 9],
     climbable: false,
     labels: { forest: "Ruins", lake: "Flooded crater", stream: "Canal", field: "Overgrown lot", cave: "Subway tunnel" },
+    coldNights: false,
   },
 };

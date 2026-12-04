@@ -27,6 +27,10 @@ import {
   inCover,
   inWater,
   isDrowning,
+  isFreezing,
+  coldArena,
+  staminaCap,
+  BOTTLE_SIPS,
   roomAt,
   spaceAt,
   isNight,
@@ -93,6 +97,19 @@ export type ArenaHud = {
   medicine: number;
   /** Climbing (with how far up, 0–1), sitting at the top of a tree, or coming down. */
   tree: { phase: "up" | "top" | "down"; progress: number } | null;
+  hasBottle: boolean;
+  /** Drinks left in the bottle. */
+  water: number;
+  bottleSips: number;
+  rope: boolean;
+  sleepingBag: boolean;
+  asleep: boolean;
+  /** Today's max stamina as a percentage of full, from last night's sleep. */
+  rest: number;
+  /** Nights get cold in this arena. */
+  coldArena: boolean;
+  /** Losing health to the cold right now. */
+  freezing: boolean;
 };
 
 const COMBAT_TICKS = 10 * TICKS_PER_SECOND;
@@ -124,6 +141,7 @@ export class ArenaScene extends Phaser.Scene {
   private swings: { x: number; y: number; angle: number; life: number }[] = [];
   private over = false;
   private hudTimer = 0;
+  private sleepMarks = new Map<string, Phaser.GameObjects.Text>();
   private lastCombatTick = -Infinity;
   private previewing = false;
   private preview?: {
@@ -188,6 +206,8 @@ export class ArenaScene extends Phaser.Scene {
     kb.on("keydown-Q", () => (this.pending.eat = true));
     kb.on("keydown-H", () => (this.pending.heal = true));
     kb.on("keydown-C", () => (this.pending.climb = true));
+    kb.on("keydown-R", () => (this.pending.drink = true));
+    kb.on("keydown-Z", () => (this.pending.sleep = true));
     kb.on("keydown-ONE", () => (this.pending.equip = "melee"));
     kb.on("keydown-TWO", () => (this.pending.equip = "bow"));
     kb.on("keydown-SPACE", () => (this.pending.attack = true));
@@ -341,7 +361,8 @@ export class ArenaScene extends Phaser.Scene {
     } else if (e.type === "warning" || e.type === "message") {
       this.game.events.emit("hud-message", e.text);
     } else if (e.type === "pickup" && e.tributeId === this.player().id) {
-      this.game.events.emit("hud-message", `Picked up ${e.kind === "arrows" ? `${e.amount} arrow${e.amount === 1 ? "" : "s"}` : e.kind}.`);
+      const label = e.kind === "arrows" ? `${e.amount} arrow${e.amount === 1 ? "" : "s"}` : e.kind === "sleeping_bag" ? "a sleeping bag" : e.kind === "bottle" ? "a water bottle" : e.kind;
+      this.game.events.emit("hud-message", `Picked up ${label}.`);
     }
   }
 
@@ -355,7 +376,7 @@ export class ArenaScene extends Phaser.Scene {
       hunger: Math.round(p.hunger),
       thirst: Math.round(p.thirst),
       stamina: Math.round(p.stamina),
-      maxStamina: p.maxStamina,
+      maxStamina: Math.round(staminaCap(p)),
       alive: aliveCount(this.state),
       allies: this.state.tributes.filter((t) => t.allied && t.alive).length,
       day: dayNumber(this.state.tick),
@@ -367,17 +388,21 @@ export class ArenaScene extends Phaser.Scene {
       food: p.food,
       equipped: p.equipped,
       kills: p.kills,
-      hint: isInTree(p)
-        ? "C: climb down"
-        : p.tree
-          ? null
-          : near
-            ? "E: pick up"
-            : nearWater(this.map, p.pos) && p.thirst < 100
-              ? "E: drink"
-              : p.alive && treeInReach(this.map, p.pos)
-                ? "C: climb"
-                : null,
+      hint: p.asleep
+        ? "Z: get up"
+        : isInTree(p)
+          ? "C: climb down"
+          : p.tree
+            ? null
+            : near
+              ? "E: pick up"
+              : nearWater(this.map, p.pos) && (p.thirst < 100 || (p.hasBottle && p.water < BOTTLE_SIPS))
+                ? p.hasBottle && p.water < BOTTLE_SIPS
+                  ? "E: drink and fill bottle"
+                  : "E: drink"
+                : p.alive && treeInReach(this.map, p.pos)
+                  ? "C: climb"
+                  : null,
       closing: this.state.safeRadius < Infinity,
       hidden: p.alive && (inCover(this.map, p.pos) || spaceAt(this.map, p.pos) > 0 || isInTree(p)),
       tree: (p.alive && p.tree && { phase: p.tree.phase, progress: climbProgress(p) }) || null,
@@ -387,6 +412,15 @@ export class ArenaScene extends Phaser.Scene {
       combat: this.state.tick - this.lastCombatTick < COMBAT_TICKS,
       inside: (p.alive && roomAt(this.map, p.pos)?.kind) || null,
       medicine: p.medicine,
+      hasBottle: p.hasBottle,
+      water: p.water,
+      bottleSips: BOTTLE_SIPS,
+      rope: p.rope,
+      sleepingBag: p.sleepingBag,
+      asleep: p.alive && p.asleep,
+      rest: Math.round(p.rest * 100),
+      coldArena: coldArena(this.map),
+      freezing: p.alive && isFreezing(this.map, this.state, p),
     };
   }
 
@@ -440,6 +474,8 @@ export class ArenaScene extends Phaser.Scene {
       s.setPosition(Math.round(x), Math.round(y)).setDepth(t.tree ? 4000 + y / 10 : t.pos.y * T);
       const dir = isClimbing(t) ? "up" : facing(Math.cos(t.angle), Math.sin(t.angle));
       animateCharacter(s, s.texture.key, dir, t.moving || isClimbing(t));
+      // Sleepers lie on their side (in a tree they doze sitting up).
+      s.setAngle(t.asleep && !t.tree ? -90 : 0);
       if (t.hurtTicks > 0) s.setTint(0xff7070);
       else s.clearTint();
     }
@@ -489,6 +525,26 @@ export class ArenaScene extends Phaser.Scene {
       this.fx.fillStyle(leafDark, 1).fillCircle(cx - 6, cy, 6).fillCircle(cx + 6, cy, 6).fillCircle(cx, cy + 2, 7);
       this.fx.fillStyle(leafMid, 1).fillCircle(cx - 5, cy - 1, 5).fillCircle(cx + 5, cy - 1, 5).fillCircle(cx, cy + 1, 5.5);
       this.fx.fillStyle(leafLight, 1).fillCircle(cx - 6, cy - 3, 2).fillCircle(cx + 3, cy - 3, 2);
+    }
+    // Sleeping bags over sleepers, and a drifting "z".
+    for (const t of this.state.tributes) {
+      const s = this.sprites.get(t.id)!;
+      let z = this.sleepMarks.get(t.id);
+      if (!s.visible || !t.asleep) {
+        z?.setVisible(false);
+        continue;
+      }
+      if (t.sleepingBag && !t.tree) {
+        const len = s.displayHeight * 0.75;
+        this.fx.fillStyle(0x3d5a80, 1).fillRoundedRect(s.x - len, s.y - 6, len + 3, 9, 3);
+        this.fx.fillStyle(0x98c1d9, 1).fillRect(s.x - len + 3, s.y - 5, 2, 7);
+      }
+      if (!z) {
+        z = this.add.text(0, 0, "z", { fontFamily: this.d.fontFamily, fontSize: "8px", color: "#e0e7ff", resolution: 4 }).setOrigin(0.5, 1).setStroke("#1d1621", 3).setDepth(6000);
+        this.sleepMarks.set(t.id, z);
+      }
+      const drift = (this.state.tick % 40) / 40;
+      z.setVisible(true).setPosition(s.x - s.displayHeight * 0.6 + drift * 4, s.y - 8 - drift * 6).setAlpha(1 - drift * 0.6);
     }
     // Swimmers sit low in the water: cover their legs and draw a ripple.
     for (const t of this.state.tributes) {
@@ -546,6 +602,14 @@ export class ArenaScene extends Phaser.Scene {
     draw("medicine", (g) =>
       g.fillStyle(hex("#f2efe6")).fillRoundedRect(2, 3, 8, 7, 1).fillStyle(hex("#c0392b")).fillRect(5, 4, 2, 5).fillRect(3, 5.5, 6, 2).fillStyle(hex("#9a9384")).fillRect(4, 2, 4, 1),
     );
+    draw("bottle", (g) =>
+      g.fillStyle(hex("#7fb8d8")).fillRoundedRect(4, 3, 4, 8, 1).fillStyle(hex("#3c6e8f")).fillRect(5, 1, 2, 2).fillStyle(hex("#d7ecf7")).fillRect(5, 5, 1, 4),
+    );
+    draw("rope", (g) => {
+      g.lineStyle(2, hex("#b08d57")).strokeCircle(6, 6, 3.5);
+      g.lineStyle(1, hex("#7a5a38")).strokeCircle(6, 6, 1.5).lineBetween(9, 8, 11, 11);
+    });
+    draw("sleeping_bag", (g) => g.fillStyle(hex("#3d5a80")).fillRoundedRect(1, 4, 10, 6, 3).fillStyle(hex("#98c1d9")).fillRect(3, 5, 1, 4).fillRect(7, 5, 1, 4));
     draw("backpack", (g) => g.fillStyle(hex("#c75b2b")).fillRoundedRect(2, 2, 8, 9, 2).fillStyle(hex("#8a3b1c")).fillRect(3, 6, 6, 1).fillRect(5, 2, 2, 2));
   }
 }

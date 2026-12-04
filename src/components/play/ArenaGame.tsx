@@ -1,7 +1,7 @@
 "use client";
 
 import type * as Phaser from "phaser";
-import { EyeOff, Waves } from "lucide-react";
+import { EyeOff, Moon, Snowflake, Waves } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { finishGames } from "@/app/play/actions";
@@ -75,6 +75,33 @@ function SwimStatus({ hud }: { hud: ArenaHud }) {
   );
 }
 
+/** Center-top sleep and cold status. */
+function NightStatus({ hud }: { hud: ArenaHud }) {
+  return (
+    <div
+      className={`font-pixel pointer-events-none absolute top-3 left-1/2 w-72 -translate-x-1/2 rounded-sm border-2 px-3 py-2 text-center ${
+        hud.freezing ? "border-sky-300 bg-[#0d1b2e]/95 text-sky-100" : "border-indigo-300/80 bg-[#141433]/90 text-indigo-100"
+      }`}
+      data-testid={hud.asleep ? "hud-asleep" : "hud-freezing"}
+      data-freezing={hud.freezing}
+    >
+      <p className="flex items-center justify-center gap-1.5 text-[9px] uppercase">
+        {hud.asleep ? <Moon className="size-3" aria-hidden /> : <Snowflake className="size-3" aria-hidden />}
+        {hud.asleep ? `Asleep${hud.tree?.phase === "top" ? " up a tree" : ""}${hud.sleepingBag ? " in your sleeping bag" : ""}` : "Freezing"}
+      </p>
+      <p className="mt-1 text-[7px] leading-relaxed opacity-85">
+        {hud.asleep
+          ? hud.freezing
+            ? "No sleeping bag: the cold is costing you health. Z to get up."
+            : "Resting for tomorrow's stamina. Wakes at dawn, if attacked, or on Z."
+          : hud.sleepingBag
+            ? "Losing health to the cold. Z to sleep in your sleeping bag."
+            : "Losing health to the cold. A sleeping bag would keep you warm while you sleep."}
+      </p>
+    </div>
+  );
+}
+
 const WEAPON_NAMES: Record<string, string> = { none: "Fists", knife: "Knife", spear: "Spear", sword: "Sword", axe: "Axe", trident: "Trident" };
 
 export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "fontFamily">; tributeName: string }) {
@@ -129,8 +156,12 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
             {data.fast && <span className="font-pixel ml-3 rounded-sm bg-fuchsia-700 px-2 py-1 align-middle text-[8px] text-white">Dev fast Games</span>}
           </h1>
         </div>
-        <p className="text-xs text-muted-foreground">WASD move · Hold Shift run (uses stamina, no attacking) · Click/Space attack · 1 melee · 2 bow · E pick up/drink · Q eat · H use medicine · C climb a tree / climb down · Water: swim
-          slowly (better with swimming skill), no running or attacking; it drains stamina, and at zero you drown until you reach land</p>
+        <p className="max-w-3xl text-xs text-muted-foreground" data-testid="arena-help">
+          WASD move · Hold Shift run (uses stamina, no attacking) · Click/Space attack · 1 melee · 2 bow · E pick up, drink, fill bottle · R drink from bottle · Q eat · H use
+          medicine · C climb a tree / climb down · Z sleep (night only; wakes at dawn, if attacked, or on Z; up a tree it needs rope). A full night&apos;s sleep gives full
+          stamina tomorrow, none gives half. Cold nights hurt unless you sleep in a sleeping bag. Water needs swimming skill: slow, no running or attacking, drains stamina, and at
+          zero you drown until you reach land.
+        </p>
       </header>
 
       <div className="relative" data-testid="arena">
@@ -169,17 +200,36 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
               <p className="font-pixel mt-1 text-[8px] text-stone-300">{clock}</p>
               {hud.allies > 0 && <p className="font-pixel mt-1 text-[8px] text-emerald-400">{hud.allies} {hud.allies === 1 ? "ally" : "allies"}</p>}
               {hud.closing && <p className="font-pixel mt-1 text-[8px] text-orange-400">Fire closing in</p>}
+              {hud.coldArena && hud.night && <p className="font-pixel mt-1 text-[8px] text-sky-300">Cold night</p>}
+              {hud.rest < 100 && (
+                <p className="font-pixel mt-1 text-[8px] text-amber-300" data-testid="hud-rest" data-value={hud.rest}>
+                  Tired · max stamina {hud.rest}%
+                </p>
+              )}
             </div>
-            <div className="pointer-events-none absolute bottom-3 left-3 flex gap-2 rounded-md bg-black/55 p-2 text-xs text-stone-200">
-              <span className={`rounded-sm px-2 py-1 ${hud.equipped === "melee" ? "bg-amber-400/30 ring-1 ring-amber-400" : ""}`}>1 · {WEAPON_NAMES[hud.melee]}</span>
-              <span className={`rounded-sm px-2 py-1 ${hud.equipped === "bow" ? "bg-amber-400/30 ring-1 ring-amber-400" : ""} ${hud.hasBow ? "" : "opacity-40"}`}>
-                2 · Bow {hud.hasBow ? `(${hud.arrows})` : ""}
-              </span>
-              <span className="px-2 py-1">Food {hud.food}</span>
-              <span className={`px-2 py-1 ${hud.medicine > 0 ? "text-red-200" : "opacity-60"}`} data-testid="hud-medicine" data-value={hud.medicine}>
-                Kits {hud.medicine}
-              </span>
-              <span className="px-2 py-1">Kills {hud.kills}</span>
+            <div className="pointer-events-none absolute bottom-3 left-3 space-y-1 rounded-md bg-black/55 p-2 text-xs text-stone-200">
+              <div className="flex gap-2" data-testid="hud-pack">
+                <span className={`px-2 py-0.5 ${hud.hasBottle ? "text-sky-200" : "opacity-40"}`} data-testid="hud-bottle" data-has={hud.hasBottle} data-value={hud.water}>
+                  Bottle {hud.hasBottle ? `${hud.water}/${hud.bottleSips}` : "–"}
+                </span>
+                <span className={`px-2 py-0.5 ${hud.rope ? "text-amber-100" : "opacity-40"}`} data-testid="hud-rope" data-has={hud.rope}>
+                  Rope
+                </span>
+                <span className={`px-2 py-0.5 ${hud.sleepingBag ? "text-indigo-200" : "opacity-40"}`} data-testid="hud-sleeping-bag" data-has={hud.sleepingBag}>
+                  Sleeping bag
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <span className={`rounded-sm px-2 py-1 ${hud.equipped === "melee" ? "bg-amber-400/30 ring-1 ring-amber-400" : ""}`}>1 · {WEAPON_NAMES[hud.melee]}</span>
+                <span className={`rounded-sm px-2 py-1 ${hud.equipped === "bow" ? "bg-amber-400/30 ring-1 ring-amber-400" : ""} ${hud.hasBow ? "" : "opacity-40"}`}>
+                  2 · Bow {hud.hasBow ? `(${hud.arrows})` : ""}
+                </span>
+                <span className="px-2 py-1">Food {hud.food}</span>
+                <span className={`px-2 py-1 ${hud.medicine > 0 ? "text-red-200" : "opacity-60"}`} data-testid="hud-medicine" data-value={hud.medicine}>
+                  Kits {hud.medicine}
+                </span>
+                <span className="px-2 py-1">Kills {hud.kills}</span>
+              </div>
             </div>
             {hud.hidden && hud.phase !== "over" && (
               <p
@@ -217,6 +267,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
                 </div>
               </div>
             )}
+            {hud.phase !== "over" && !hud.swimming && (hud.asleep || hud.freezing) && <NightStatus hud={hud} />}
             {hud.hint && (
               <p className="font-pixel pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-sm bg-black/70 px-3 py-1.5 text-[9px] text-amber-200">{hud.hint}</p>
             )}
