@@ -68,7 +68,9 @@ describe("seeded layouts", () => {
       for (const s of SEEDS) {
         const map = generateArena(spec(a), s);
         expect(map.center).toEqual({ x: 48, y: 36 });
-        expect(tileAt(map, map.center.x, map.center.y - 1)).toBe(Tile.Cornucopia);
+        expect(tileAt(map, map.center.x, map.center.y - 3)).toBe(Tile.Cornucopia);
+        expect(map.rooms[0]).toMatchObject({ space: 1, kind: "cornucopia" });
+        expect(map.rooms.filter((r) => r.kind === "cave").length).toBeGreaterThanOrEqual(1);
         expect(map.plates).toHaveLength(24);
         for (const p of map.plates) {
           expect(tileAt(map, p.x, p.y)).toBe(Tile.Plate);

@@ -41,7 +41,7 @@ function lakeMap(): ArenaMap {
   const shore = [];
   for (let y = 1; y < height - 1; y++) shore.push({ x: 15.5, y: y + 0.5 }, { x: 28.5, y: y + 0.5 });
   const plates = Array.from({ length: 6 }, (_, i) => ({ x: 4.5 + i, y: 3.5 }));
-  return { id: "test-lake", gamesNumber: 74, biome: "forest", width, height, tiles, center: { x: 8, y: 10 }, plates, shore, landmarks: [], cover: new Uint8Array(width * height) };
+  return { id: "test-lake", gamesNumber: 74, biome: "forest", width, height, tiles, center: { x: 8, y: 10 }, plates, shore, landmarks: [], cover: new Uint8Array(width * height), spaces: new Uint8Array(width * height), rooms: [] };
 }
 
 const entrant = (id: string, isPlayer: boolean, swimming = 0, extra: Partial<Entrant> = {}): Entrant => ({

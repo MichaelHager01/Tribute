@@ -78,6 +78,7 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], op
       hasBow: false,
       arrows: 0,
       food: 0,
+      medicine: 0,
       equipped: "melee",
       skills: stats.skills,
       speed: stats.speed,
@@ -108,6 +109,14 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], op
   for (let i = 0; i < 6; i++) add("food", spot(map, rng, map.center, 8, 12), 1);
   for (let i = 0; i < 3; i++) add("knife", spot(map, rng, map.center, 8, 12));
   for (let i = 0; i < 2; i++) add("backpack", spot(map, rng, map.center, 8, 12));
+
+  // Medicine kits: one or two deep in the horn, the rest scattered around its mouth.
+  const horn = map.rooms.find((r) => r.kind === "cornucopia");
+  const hornFloor: Vec2[] = [];
+  if (horn) for (let i = 0; i < map.spaces.length; i++) if (map.spaces[i] === horn.space) hornFloor.push({ x: (i % map.width) + 0.5, y: Math.floor(i / map.width) + 0.5 });
+  const inside = hornFloor.length > 0 ? rng.int(1, 2) : 0;
+  for (let i = 0; i < inside; i++) add("medicine", hornFloor.splice(rng.int(0, hornFloor.length - 1), 1)[0]);
+  for (let i = inside; i < 4; i++) add("medicine", spot(map, rng, map.center, 2.5, 6));
 
   // Berries and the odd ration scattered through the woods.
   for (let i = 0; i < 55; i++) add("berries", spot(map, rng, map.center, 15, 48), 1);

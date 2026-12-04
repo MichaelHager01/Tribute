@@ -13,7 +13,10 @@ export const CLOSE_IN_TICK = 19 * 60 * TICKS_PER_SECOND;
 export const CLOSE_IN_DURATION = 7 * 60 * TICKS_PER_SECOND;
 
 export type MeleeWeapon = "none" | "knife" | "spear" | "sword" | "axe" | "trident";
-export type ItemKind = Exclude<MeleeWeapon, "none"> | "bow" | "arrows" | "food" | "berries" | "backpack";
+export type ItemKind = Exclude<MeleeWeapon, "none"> | "bow" | "arrows" | "food" | "berries" | "backpack" | "medicine";
+
+/** HP one medicine kit (or a sponsor's medicine) restores. */
+export const MEDICINE_HEAL = 40;
 
 export const MELEE: Record<MeleeWeapon, { damage: number; reach: number; cooldown: number; skill: SkillId; rank: number }> = {
   none: { damage: 6, reach: 0.95, cooldown: 12, skill: "hand_to_hand", rank: 0 },
@@ -79,6 +82,8 @@ export type ArenaTribute = {
   hasBow: boolean;
   arrows: number;
   food: number;
+  /** Medicine kits carried. */
+  medicine: number;
   equipped: "melee" | "bow";
   skills: Partial<Record<SkillId, number>>;
   speed: number;
@@ -97,7 +102,7 @@ export type ArenaTribute = {
     personality: Personality;
     thinkIn: number;
     goal?: Vec2;
-    goalKind?: "loot" | "water" | "food" | "hunt" | "flee" | "wander" | "converge" | "land";
+    goalKind?: "loot" | "water" | "food" | "hunt" | "flee" | "wander" | "converge" | "land" | "rest";
     path: Vec2[];
     targetId?: string;
     repathIn: number;
@@ -148,5 +153,7 @@ export type PlayerInput = {
   attack?: boolean;
   interact?: boolean;
   eat?: boolean;
+  /** Use a medicine kit. */
+  heal?: boolean;
   equip?: "melee" | "bow";
 };

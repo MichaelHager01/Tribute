@@ -1,7 +1,7 @@
 import { Rng } from "../rng";
 import type { Vec2 } from "../state";
 import { type BiomeId, BIOMES } from "./biomes";
-import { type ArenaMap, isWalkable, type Landmark, Tile, type TileId } from "./map";
+import { type ArenaMap, isWalkable, type Landmark, type Room, Tile, type TileId } from "./map";
 
 export type ArenaSpec = { id: string; gamesNumber: number; biome: BiomeId };
 
@@ -176,7 +176,13 @@ export function generateArena(spec: ArenaSpec, seed: number): ArenaMap {
 
   // 4. The plain, the Cornucopia (open end to the south), the 24 launch plates, and the border.
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (fromCenter(x, y) < PLAIN - 1) set(x, y, Tile.Grass);
-  for (let y = center.y - 2; y < center.y + 1; y++) for (let x = center.x - 2; x < center.x + 2; x++) set(x, y, Tile.Cornucopia);
+  // The horn is a 6x4 shell of golden wall around a walk-in floor, open through its mouth.
+  for (let y = center.y - 3; y <= center.y; y++) {
+    for (let x = center.x - 3; x <= center.x + 2; x++) {
+      const wall = y === center.y - 3 || x === center.x - 3 || x === center.x + 2 || (y === center.y && (x < center.x - 1 || x > center.x));
+      set(x, y, wall ? Tile.Cornucopia : Tile.Cave);
+    }
+  }
   const plates: Vec2[] = [];
   for (let i = 0; i < 24; i++) {
     const a = (i / 24) * Math.PI * 2 - Math.PI / 2;
@@ -259,6 +265,48 @@ export function generateArena(spec: ArenaSpec, seed: number): ArenaMap {
   const cover = new Uint8Array(width * height);
   for (let i = 0; i < tiles.length; i++) if (tiles[i] === Tile.Wheat || tiles[i] === Tile.TallGrass) cover[i] = 1;
 
+  // Interiors: each connected run of interior floor is its own space. The horn is always space 1.
+  const spaces = new Uint8Array(width * height);
+  const rooms: Room[] = [];
+  const hornStart = (center.y - 1) * width + center.x;
+  const starts = [hornStart, ...Array.from(tiles.keys()).filter((i) => tiles[i] === Tile.Cave && i !== hornStart)];
+  for (const s of starts) {
+    if (spaces[s] || tiles[s] !== Tile.Cave) continue;
+    const space = rooms.length + 1;
+    const members: number[] = [];
+    const queue = [s];
+    spaces[s] = space;
+    while (queue.length > 0) {
+      const i = queue.pop()!;
+      members.push(i);
+      const x = i % width;
+      const y = Math.floor(i / width);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const n = (y + dy) * width + x + dx;
+        if (inside(x + dx, y + dy) && !spaces[n] && tiles[n] === Tile.Cave) {
+          spaces[n] = space;
+          queue.push(n);
+        }
+      }
+    }
+    // The spot to hide in: the floor tile farthest from the open arena.
+    const depth = new Map<number, number>();
+    const frontier = members.filter((i) => [1, -1, width, -width].some((d) => isWalkable(tiles[i + d] as TileId) && !spaces[i + d]));
+    for (const i of frontier) depth.set(i, 0);
+    for (let k = 0; k < frontier.length; k++) {
+      const i = frontier[k];
+      for (const d of [1, -1, width, -width]) {
+        if (spaces[i + d] === space && !depth.has(i + d)) {
+          depth.set(i + d, depth.get(i)! + 1);
+          frontier.push(i + d);
+        }
+      }
+    }
+    let deepest = members[0];
+    for (const i of members) if ((depth.get(i) ?? 0) > (depth.get(deepest) ?? 0)) deepest = i;
+    rooms.push({ space, kind: s === hornStart ? "cornucopia" : "cave", spot: { x: (deepest % width) + 0.5, y: Math.floor(deepest / width) + 0.5 } });
+  }
+
   // 7. Labels for the preview, anchored on the terrain they name.
   const L = rules.labels;
   const named: Landmark[] = [{ id: "lake", label: L.lake, pos: lake }];
@@ -285,7 +333,7 @@ export function generateArena(spec: ArenaSpec, seed: number): ArenaMap {
     ...named,
   ];
 
-  const map: ArenaMap = { id: spec.id, gamesNumber: spec.gamesNumber, biome: spec.biome, width, height, tiles, center, plates, shore: [], landmarks, cover };
+  const map: ArenaMap = { id: spec.id, gamesNumber: spec.gamesNumber, biome: spec.biome, width, height, tiles, center, plates, shore: [], landmarks, cover, spaces, rooms };
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       if (!isWalkable(get(x, y))) continue;

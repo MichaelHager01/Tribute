@@ -3,7 +3,7 @@ import type { Appearance } from "@/content/appearance";
 import { arenaMapFor } from "@/game/arenas/layout";
 import { type ArenaPreviewPlan, arenaPreviewPlan, PREVIEW_TIMING, previewCameraAt } from "@/game/arenas/preview";
 import { animateCharacter, ensureCharacterTexture, facing } from "@/game/render/phaser-textures";
-import { paintArena, waterColor } from "@/game/render/arena-painter";
+import { paintArena, paintInterior, waterColor } from "@/game/render/arena-painter";
 import type { Outfit } from "@/game/render/tribute-sprite";
 import { FixedStepLoop } from "@/game/sim/loop";
 import { worldLabel } from "./shared";
@@ -18,10 +18,13 @@ import {
   DAY_TICKS,
   DAYLIGHT_TICKS,
   type Entrant,
+  findPath,
   hiddenFrom,
   inCover,
   inWater,
   isDrowning,
+  roomAt,
+  spaceAt,
   isNight,
   type ItemKind,
   nearWater,
@@ -81,6 +84,9 @@ export type ArenaHud = {
   sinceGong: number;
   /** The player (or the spectated mentee) hit or was hit in the last few seconds. */
   combat: boolean;
+  /** The interior the player is in, if any. */
+  inside: "cornucopia" | "cave" | null;
+  medicine: number;
 };
 
 const COMBAT_TICKS = 10 * TICKS_PER_SECOND;
@@ -102,6 +108,10 @@ export class ArenaScene extends Phaser.Scene {
   private allyMarkers = new Map<string, Phaser.GameObjects.Text>();
   private fx!: Phaser.GameObjects.Graphics;
   private night!: Phaser.GameObjects.Rectangle;
+  /** Dims the outside while the player is inside the Cornucopia or a cave. */
+  private fog!: Phaser.GameObjects.Rectangle;
+  private interiors = new Map<number, Phaser.GameObjects.Image>();
+  private shownSpace = 0;
   private marker!: Phaser.GameObjects.Text;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private pending: PlayerInput = {};
@@ -157,6 +167,7 @@ export class ArenaScene extends Phaser.Scene {
       }
     }
     this.fx = this.add.graphics().setDepth(5000);
+    this.fog = this.add.rectangle(0, 0, this.map.width * T, this.map.height * T, 0x05070c, 0.62).setOrigin(0).setDepth(-60).setVisible(false);
     this.marker = worldLabel(this, data.fontFamily, 0, 0, "▼", { color: "#f2c94c", style: "outline", resolution: PLAY_ZOOM }).setOrigin(0.5, 1).setDepth(6000);
     this.night = this.add.rectangle(-2000, -2000, 8000, 8000, 0x0b1030, 0).setOrigin(0).setScrollFactor(0).setDepth(7000);
 
@@ -169,6 +180,7 @@ export class ArenaScene extends Phaser.Scene {
     this.keys = kb.addKeys("UP,DOWN,LEFT,RIGHT,W,A,S,D,SHIFT,SPACE") as Record<string, Phaser.Input.Keyboard.Key>;
     kb.on("keydown-E", () => (this.pending.interact = true));
     kb.on("keydown-Q", () => (this.pending.eat = true));
+    kb.on("keydown-H", () => (this.pending.heal = true));
     kb.on("keydown-ONE", () => (this.pending.equip = "melee"));
     kb.on("keydown-TWO", () => (this.pending.equip = "bow"));
     kb.on("keydown-SPACE", () => (this.pending.attack = true));
@@ -179,6 +191,11 @@ export class ArenaScene extends Phaser.Scene {
     for (const key of ["keydown-SPACE", "keydown-ENTER", "keydown-ESC"]) kb.on(key, () => this.skipPreview());
     this.game.events.on("skip-preview", this.skipPreview, this);
     this.events.once("shutdown", () => this.game.events.off("skip-preview", this.skipPreview, this));
+
+    // Dev-only, read-only view of the running Games so browser tests can steer the player.
+    if (process.env.NODE_ENV !== "production") {
+      Object.assign(window, { __tributeArena: { map: this.map, state: () => this.state, findPath } });
+    }
 
     this.loop = new FixedStepLoop(() => this.tick());
     if (data.preview === false) this.beginLaunch();
@@ -350,11 +367,13 @@ export class ArenaScene extends Phaser.Scene {
       kills: p.kills,
       hint: near ? "E: pick up" : nearWater(this.map, p.pos) && p.thirst < 100 ? "E: drink" : null,
       closing: this.state.safeRadius < Infinity,
-      hidden: p.alive && inCover(this.map, p.pos),
+      hidden: p.alive && (inCover(this.map, p.pos) || spaceAt(this.map, p.pos) > 0),
       swimming: p.alive && inWater(this.map, p.pos),
       drowning: p.alive && isDrowning(this.map, p),
       sinceGong: (this.state.tick - COUNTDOWN_TICKS) / TICKS_PER_SECOND,
       combat: this.state.tick - this.lastCombatTick < COMBAT_TICKS,
+      inside: (p.alive && roomAt(this.map, p.pos)?.kind) || null,
+      medicine: p.medicine,
     };
   }
 
@@ -364,8 +383,29 @@ export class ArenaScene extends Phaser.Scene {
     this.render();
   }
 
+  /** Switches the scenery to the inside look of `space` (0 = the open arena). */
+  private showInterior(space: number) {
+    if (space === this.shownSpace) return;
+    this.interiors.get(this.shownSpace)?.setVisible(false);
+    this.shownSpace = space;
+    this.fog.setVisible(space > 0);
+    if (space === 0) return;
+    let img = this.interiors.get(space);
+    if (!img) {
+      const key = `arena-interior-${space}`;
+      const tex = this.textures.createCanvas(key, this.map.width * T, this.map.height * T)!;
+      paintInterior(tex.getContext(), this.map, space, T);
+      tex.refresh();
+      img = this.add.image(0, 0, key).setOrigin(0).setDepth(-50);
+      this.interiors.set(space, img);
+    }
+    img.setVisible(true);
+  }
+
   private render() {
     const viewer = this.player();
+    const here = viewer.alive ? spaceAt(this.map, viewer.pos) : 0;
+    this.showInterior(here);
     for (const t of this.state.tributes) {
       const s = this.sprites.get(t.id)!;
       // The player sees by the same cover rule as everyone else.
@@ -373,7 +413,7 @@ export class ArenaScene extends Phaser.Scene {
         s.setVisible(false);
         continue;
       }
-      s.setVisible(true).setAlpha(t.isPlayer && inCover(this.map, t.pos) ? 0.6 : 1);
+      s.setVisible(true).setAlpha(t.isPlayer && (inCover(this.map, t.pos) || here > 0) ? 0.6 : 1);
       s.setPosition(Math.round(t.pos.x * T), Math.round(t.pos.y * T)).setDepth(t.pos.y * T);
       const dir = facing(Math.cos(t.angle), Math.sin(t.angle));
       animateCharacter(s, s.texture.key, dir, t.moving);
@@ -397,12 +437,15 @@ export class ArenaScene extends Phaser.Scene {
     }
     for (const i of this.state.items) {
       if (!this.itemSprites.has(i.id)) this.itemSprites.set(i.id, this.add.image(i.pos.x * T, i.pos.y * T, `item-${i.kind}`).setDepth(i.pos.y * T - 4));
+      // Nobody sees into (or out of) the Cornucopia or a cave, items included.
+      this.itemSprites.get(i.id)!.setVisible(spaceAt(this.map, i.pos) === here);
     }
 
     // Arrows, weapon swings, and the Gamemakers' fire.
     this.fx.clear();
     this.fx.lineStyle(1, 0xf2e6c8, 1);
     for (const a of this.state.projectiles) {
+      if (spaceAt(this.map, a.pos) !== here) continue;
       const len = 6;
       const ang = Math.atan2(a.vel.y, a.vel.x);
       this.fx.lineBetween(a.pos.x * T, a.pos.y * T - 8, a.pos.x * T - Math.cos(ang) * len, a.pos.y * T - 8 - Math.sin(ang) * len);
@@ -466,6 +509,9 @@ export class ArenaScene extends Phaser.Scene {
     draw("arrows", (g) => g.fillStyle(wood).fillRect(3, 2, 1, 8).fillRect(6, 2, 1, 8).fillStyle(steel).fillRect(3, 1, 1, 1).fillRect(6, 1, 1, 1).fillStyle(0xc0392b).fillRect(2, 9, 3, 2).fillRect(5, 9, 3, 2));
     draw("food", (g) => g.fillStyle(hex("#b5803f")).fillRoundedRect(2, 4, 8, 6, 2).fillStyle(hex("#d9b56a")).fillRect(3, 5, 6, 1));
     draw("berries", (g) => g.fillStyle(hex("#3f7a36")).fillCircle(6, 6, 4).fillStyle(hex("#b02a4a")).fillCircle(4, 5, 1.5).fillCircle(7, 4, 1.5).fillCircle(6, 8, 1.5));
+    draw("medicine", (g) =>
+      g.fillStyle(hex("#f2efe6")).fillRoundedRect(2, 3, 8, 7, 1).fillStyle(hex("#c0392b")).fillRect(5, 4, 2, 5).fillRect(3, 5.5, 6, 2).fillStyle(hex("#9a9384")).fillRect(4, 2, 4, 1),
+    );
     draw("backpack", (g) => g.fillStyle(hex("#c75b2b")).fillRoundedRect(2, 2, 8, 9, 2).fillStyle(hex("#8a3b1c")).fillRect(3, 6, 6, 1).fillRect(5, 2, 2, 2));
   }
 }

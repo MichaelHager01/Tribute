@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { arenaPreviewPlan, previewCameraAt } from "@/game/arenas/preview";
-import { createArena, type Entrant, generate74thArena, stepArena, Tile, tileAt, type TileId } from "@/game/sim/arena";
+import { createArena, roomAt, type Entrant, generate74thArena, stepArena, Tile, tileAt, type TileId } from "@/game/sim/arena";
 
 const map = generate74thArena();
 const T = 16;
@@ -30,7 +30,7 @@ describe("74th arena landmarks", () => {
 
   it("puts each label on the terrain it names", () => {
     const at = Object.fromEntries(map.landmarks.map((l) => [l.id, l.pos]));
-    expect(tileAt(map, at.cornucopia.x, at.cornucopia.y)).toBe(Tile.Cornucopia);
+    expect(roomAt(map, at.cornucopia)?.kind).toBe("cornucopia");
     expect(share(at.forest, Tile.Tree, 3)).toBeGreaterThan(0.8);
     expect(share(at.lake, Tile.Water, 3)).toBe(1);
     expect(share(at.stream, Tile.Water, 1)).toBeGreaterThan(0.2);

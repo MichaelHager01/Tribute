@@ -281,22 +281,96 @@ export function paintArena(ctx: CanvasRenderingContext2D, map: ArenaMap, T: numb
     }
   }
 
-  // The Cornucopia: a golden horn, open to the south.
+  // The Cornucopia: a golden horn over its 6x4 footprint, open to the south.
   const cx = map.center.x * T;
-  const cy = map.center.y * T;
+  const cy = (map.center.y - 1) * T;
   const gold = "#d4a017";
+  ctx.fillStyle = "rgba(40,30,10,0.35)";
+  ctx.beginPath();
+  ctx.ellipse(cx + 3, cy + 6, 50, 32, 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.fillStyle = shade(gold, -0.35);
   ctx.beginPath();
-  ctx.ellipse(cx, cy - 10, 30, 22, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + 2, 49, 32, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = gold;
   ctx.beginPath();
-  ctx.ellipse(cx, cy - 12, 28, 20, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, 47, 30, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = shade(gold, 0.35);
-  for (let i = 0; i < 5; i++) ctx.fillRect(cx - 24 + i * 11, cy - 30, 3, 34);
+  for (let i = 0; i < 7; i++) ctx.fillRect(cx - 39 + i * 13, cy - 26, 3, 44);
+  ctx.fillStyle = shade(gold, -0.2);
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 20, 26, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.fillStyle = "#2a2116";
   ctx.beginPath();
-  ctx.ellipse(cx, cy + 2, 18, 8, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + 24, 20, 9, 0, 0, Math.PI * 2);
   ctx.fill();
+}
+
+/**
+ * The inside look of one interior space, painted on a transparent canvas the size of the map:
+ * dim rock walls and floor for a cave, the golden metal inside of the horn for the Cornucopia.
+ */
+export function paintInterior(ctx: CanvasRenderingContext2D, map: ArenaMap, space: number, T: number) {
+  const W = map.width;
+  const H = map.height;
+  const room = map.rooms[space - 1];
+  const horn = room?.kind === "cornucopia";
+  const rng = new Rng(9000 + space);
+  const px = (x: number, y: number, w: number, h: number, c: string) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(x, y, w, h);
+  };
+  const inSpace = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && map.spaces[y * W + x] === space;
+  const near = (x: number, y: number, r: number) => {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (inSpace(x + dx, y + dy)) return true;
+    return false;
+  };
+  for (let ty = 0; ty < H; ty++) {
+    for (let tx = 0; tx < W; tx++) {
+      const tile = map.tiles[ty * W + tx];
+      const x = tx * T;
+      const y = ty * T;
+      if (inSpace(tx, ty)) {
+        if (horn) {
+          px(x, y, T, T, "#6b5420");
+          for (let i = (tx + ty) % 2 ? 0 : 4; i < 16; i += 8) px(x + i, y, 2, T, "#7f6427");
+          if (rng.chance(0.2)) px(x + rng.int(2, 12), y + rng.int(2, 12), 2, 1, "#a07d30");
+          if (!inSpace(tx, ty - 1)) px(x, y, T, 3, "rgba(0,0,0,0.35)");
+        } else {
+          px(x, y, T, T, "#37312b");
+          for (let i = 0; i < 3; i++) px(x + rng.int(0, 14), y + rng.int(0, 14), 2, 1, rng.chance(0.5) ? "#29241f" : "#4a433b");
+          if (!inSpace(tx, ty - 1)) px(x, y, T, 4, "rgba(0,0,0,0.4)");
+        }
+        continue;
+      }
+      const wall = horn ? tile === Tile.Cornucopia : tile === Tile.Rock && near(tx, ty, 2);
+      if (!wall) continue;
+      if (horn) {
+        // One continuous curved metal shell: ribs run around it, light catches the inner face.
+        const wallAt = (dx: number, dy: number) => map.tiles[(ty + dy) * W + tx + dx] === Tile.Cornucopia;
+        const vertical = wallAt(0, -1) || wallAt(0, 1);
+        px(x, y, T, T, "#a8780a");
+        for (let i = 2; i < T; i += 5) {
+          if (vertical && !wallAt(-1, 0) && !wallAt(1, 0)) px(x, y + i, T, 2, "#c99418");
+          else px(x + i, y, 2, T, "#c99418");
+        }
+        if (inSpace(tx, ty + 1)) {
+          px(x, y + 9, T, 7, "#e2b23a");
+          px(x, y + 9, T, 1, "#f6d77a");
+          px(x, y + T - 1, T, 1, "#6b4e0c");
+        }
+        if (inSpace(tx + 1, ty)) px(x + T - 3, y, 3, T, "#e2b23a");
+        if (inSpace(tx - 1, ty)) px(x, y, 3, T, "#d9a52a");
+        if (!wallAt(0, -1) && !inSpace(tx, ty - 1)) px(x, y, T, 2, "#7a5a10");
+      } else {
+        px(x, y, T, T, "#544d45");
+        px(x + rng.int(0, 6), y + rng.int(0, 4), rng.int(5, 9), 3, "#6b635a");
+        px(x + rng.int(2, 12), y + rng.int(6, 13), 1, rng.int(2, 4), "#2f2a25");
+        if (inSpace(tx, ty + 1)) px(x, y + T - 4, T, 4, "#3e3833");
+      }
+    }
+  }
 }

@@ -36,7 +36,13 @@ export type ArenaMap = {
   landmarks: Landmark[];
   /** 1 where a tile is hiding cover (tall plants): a tribute there is seen only from the 8 tiles around it. */
   cover: Uint8Array;
+  /** Enclosed space per tile: 0 is the open arena, then one id per interior in `rooms`. */
+  spaces: Uint8Array;
+  rooms: Room[];
 };
+
+/** A walk-in interior: the Cornucopia's horn or a cave. `spot` is a tile deep inside it. */
+export type Room = { space: number; kind: "cornucopia" | "cave"; spot: Vec2 };
 
 export function tileAt(map: ArenaMap, x: number, y: number): TileId {
   const tx = Math.floor(x);

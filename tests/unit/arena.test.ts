@@ -35,7 +35,8 @@ describe("74th arena map", () => {
   it("has the canon landmarks and a launch ring of 24 plates", () => {
     expect(map.plates).toHaveLength(24);
     for (const p of map.plates) expect(tileAt(map, p.x, p.y)).toBe(Tile.Plate);
-    expect(tileAt(map, map.center.x, map.center.y - 1)).toBe(Tile.Cornucopia);
+    expect(tileAt(map, map.center.x, map.center.y - 3)).toBe(Tile.Cornucopia);
+    expect(map.rooms[0]).toMatchObject({ space: 1, kind: "cornucopia" });
     const counts = new Map<number, number>();
     for (const t of map.tiles) counts.set(t, (counts.get(t) ?? 0) + 1);
     for (const t of [Tile.Tree, Tile.Water, Tile.Wheat, Tile.Cave, Tile.Rock]) expect(counts.get(t) ?? 0).toBeGreaterThan(20);
@@ -110,8 +111,8 @@ describe("arena simulation", () => {
       const [a, b] = s.tributes;
       b.isPlayer = true;
       a.isPlayer = false;
-      a.pos = { x: 40.5, y: 36.5 };
-      b.pos = { x: bow ? 45.5 : 41.4, y: 36.5 };
+      a.pos = { x: 40.5, y: 39.5 };
+      b.pos = { x: bow ? 45.5 : 41.4, y: 39.5 };
       a.angle = 0;
       a.melee = "sword";
       a.skills = { sword: skill, archery: skill };

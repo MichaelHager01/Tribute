@@ -2,7 +2,7 @@ import { Rng } from "../rng";
 import type { Vec2 } from "../state";
 import { type ArenaMap, inWater, isPassable, nearWater, Tile, tileAt, walkableAt } from "./map";
 import { findPath, lineOfSight, nearestWalkable } from "./pathfinding";
-import { canSee, hiddenFrom } from "./perception";
+import { canSee, hiddenFrom, roomAt, spaceAt } from "./perception";
 import {
   type ArenaItem,
   type ArenaState,
@@ -15,6 +15,7 @@ import {
   DAY_TICKS,
   DAYLIGHT_TICKS,
   DROWN_DAMAGE,
+  MEDICINE_HEAL,
   MELEE,
   type PlayerInput,
   RETALIATE_TICKS,
@@ -144,6 +145,7 @@ function kill(state: ArenaState, t: ArenaTribute, cause: string, killer?: ArenaT
   if (t.hasBow) drop(state, t, "bow");
   if (t.arrows > 0) drop(state, t, "arrows", t.arrows);
   if (t.food > 0) drop(state, t, "food", t.food);
+  if (t.medicine > 0) drop(state, t, "medicine", t.medicine);
   state.events.push({ type: "cannon", tributeId: t.id, name: t.name, district: t.district, cause, killerId: killer?.id });
 }
 
@@ -219,6 +221,9 @@ function pickUp(state: ArenaState, t: ArenaTribute, item: ArenaItem): boolean {
       t.food += 2;
       if (t.hasBow) t.arrows += 3;
       break;
+    case "medicine":
+      t.medicine += item.amount;
+      break;
     default:
       if (MELEE[item.kind].rank <= MELEE[t.melee].rank && t.melee !== "none") return false;
       if (t.melee !== "none") drop(state, t, t.melee);
@@ -247,7 +252,16 @@ function wantsItem(t: ArenaTribute, i: ArenaItem): boolean {
   if (i.kind === "arrows") return t.hasBow || t.arrows < 6;
   if (i.kind === "food" || i.kind === "backpack") return true;
   if (i.kind === "berries") return t.hunger < 85;
+  if (i.kind === "medicine") return t.medicine < 3;
   return MELEE[i.kind].rank > MELEE[t.melee].rank;
+}
+
+/** Uses one medicine kit: +MEDICINE_HEAL HP. Fails when there's no kit or nothing to heal. */
+function applyMedicine(t: ArenaTribute): boolean {
+  if (t.medicine <= 0 || t.hp >= t.maxHp) return false;
+  t.medicine--;
+  t.hp = Math.min(t.maxHp, t.hp + MEDICINE_HEAL);
+  return true;
 }
 
 function eat(t: ArenaTribute): boolean {
@@ -362,6 +376,7 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
     : undefined;
 
   if (t.hunger < 55) eat(t);
+  if (t.hp < 50) applyMedicine(t);
 
   if (inWater(map, t.pos) && t.stamina < SWIM_TURN_BACK_STAMINA) return headForLand(map, t);
 
@@ -404,6 +419,21 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   if (nearest && dist(t.pos, nearest.pos) < 4 && (personality === "loner" || personality === "survivalist")) {
     const away = angleTo(nearest.pos, t.pos);
     return setGoal(map, t, randomGoal(map, rng, { x: t.pos.x + Math.cos(away) * 8, y: t.pos.y + Math.sin(away) * 8 }, 0, 3), "flee");
+  }
+
+  // Hurt with no medicine: hole up deep in a cave, where nobody outside can see them, and recover.
+  const resting = t.ai.goalKind === "rest";
+  if ((t.hp < 40 || (resting && t.hp < 70)) && t.medicine === 0 && !converge && t.thirst > 30 && t.hunger > 25 && !bloodbath) {
+    const here = roomAt(map, t.pos);
+    if (here?.kind === "cave" && dist(t.pos, here.spot) < 1.5) {
+      t.ai.goalKind = "rest";
+      t.ai.path = [];
+      return;
+    }
+    let cave: Vec2 | undefined;
+    for (const r of map.rooms) if (r.kind === "cave" && (!cave || dist(t.pos, r.spot) < dist(t.pos, cave))) cave = r.spot;
+    if (cave && (!resting || t.ai.path.length === 0)) return setGoal(map, t, cave, "rest");
+    if (cave) return;
   }
 
   if (t.thirst < (directive === "water" ? 85 : 45) && t.ai.goalKind !== "water") {
@@ -534,6 +564,10 @@ function drivePlayer(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute
     else if (t.sprinting) state.events.push({ type: "message", text: "You can't attack while running." });
   }
   if (input.eat && !eat(t)) state.events.push({ type: "message", text: t.food > 0 ? "You're not hungry." : "You have no food." });
+  if (input.heal) {
+    if (applyMedicine(t)) state.events.push({ type: "message", text: `You patch yourself up. +${MEDICINE_HEAL} health.` });
+    else state.events.push({ type: "message", text: t.medicine > 0 ? "You're not hurt." : "You have no medicine." });
+  }
   if (input.interact) {
     const item = nearestItem(state, t.pos, PICKUP_REACH);
     if (item && pickUp(state, t, item)) return;
@@ -612,9 +646,16 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
 
   // Arrows.
   for (const p of state.projectiles) {
+    const fromSpace = spaceAt(map, p.pos);
     p.pos.x += p.vel.x;
     p.pos.y += p.vel.y;
     p.ttl--;
+    // Arrows never cross into or out of the Cornucopia or a cave.
+    if (spaceAt(map, p.pos) !== fromSpace) {
+      state.items.push({ id: state.nextId++, kind: "arrows", pos: { x: p.pos.x - p.vel.x, y: p.pos.y - p.vel.y }, amount: 1 });
+      p.ttl = -1;
+      continue;
+    }
     const owner = state.tributes.find((t) => t.id === p.ownerId);
     const hit = state.tributes.find((t) => t.alive && t.id !== p.ownerId && dist(t.pos, p.pos) < 0.45 && !(owner && allies(state, owner, t)));
     if (hit) {
@@ -683,7 +724,7 @@ export function sendGift(state: ArenaState, tributeId: string, gift: MentorGift)
   if (!t?.alive || state.phase === "over") return false;
   if (gift === "food") t.food += 2;
   else if (gift === "water") t.thirst = 100;
-  else if (gift === "medicine") t.hp = Math.min(t.maxHp, t.hp + 40);
+  else if (gift === "medicine") t.hp = Math.min(t.maxHp, t.hp + MEDICINE_HEAL);
   else if (!t.hasBow && (t.skills.archery ?? 0) >= 2) {
     t.hasBow = true;
     t.arrows += 8;
