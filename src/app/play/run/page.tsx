@@ -10,12 +10,13 @@ import { GamesPhase } from "@/components/play/GamesPhase";
 import { InterviewStage } from "@/components/play/InterviewStage";
 import { PrivateSession } from "@/components/play/PrivateSession";
 import { ReapingCutscene } from "@/components/play/ReapingCutscene";
+import { TrainCutscene } from "@/components/play/TrainCutscene";
 import { TrainingCenter } from "@/components/play/TrainingCenter";
 import { TributeCreator } from "@/components/play/TributeCreator";
 import { appearanceSchema, type Gender } from "@/content/appearance";
 import { ordinal } from "@/content/arenas";
 import { getDistrict } from "@/content/districts";
-import { escortFor } from "@/content/escorts";
+import { escortFor, mentorFor } from "@/content/escorts";
 import {
   getOrCreateInterview,
   getSessionResult,
@@ -79,6 +80,18 @@ async function CurrentPhase() {
             player: { name: tribute.name, gender, appearance: appearance.data, district: district.number },
             gamesNumber,
             escort: escortFor(district.number, gamesNumber),
+            seed: gamesSeed,
+          }}
+        />
+      );
+      break;
+    case "train":
+      screen = appearance.success && (
+        <TrainCutscene
+          data={{
+            player: { name: tribute.name, gender, appearance: appearance.data, district: district.number },
+            escort: escortFor(district.number, gamesNumber),
+            mentor: mentorFor(district.number, gamesNumber),
             seed: gamesSeed,
           }}
         />

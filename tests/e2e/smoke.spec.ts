@@ -43,7 +43,7 @@ test("sign-up rejects an invalid invite code", async ({ page }) => {
   await expect(page).toHaveURL(/\/sign-up$/);
 });
 
-test("full flow: district, creator, backstory, Reaping, training, interview, arena, and resume", async ({ page }) => {
+test("full flow: district, creator, backstory, Reaping, train, training, interview, arena, and resume", async ({ page }) => {
   test.setTimeout(120_000);
   const email = `tribute-${Date.now()}@example.test`;
 
@@ -118,7 +118,23 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await page.getByRole("button", { name: "Skip scene" }).click();
   await page.getByRole("button", { name: "Board the train to the Capitol" }).click();
 
-  // 5. Training Center.
+  // 5. The Capitol train: resumes on reload, plays out in about 10-15 seconds, then the Training Center.
+  await expect(phase(page)).toHaveAttribute("data-phase", "train");
+  await page.reload();
+  await expect(phase(page)).toHaveAttribute("data-phase", "train");
+  const train = page.locator("[data-scene=train]");
+  await expect(train.locator("canvas")).toBeVisible();
+  const boarded = Date.now();
+  await expect(train).toHaveAttribute("data-last-line", /out of District \d+\./);
+  const arrive = page.getByRole("button", { name: "Arrive at the Training Center" });
+  await expect(arrive).toBeVisible({ timeout: 20_000 });
+  expect((Date.now() - boarded) / 1000).toBeGreaterThan(9);
+  expect((Date.now() - boarded) / 1000).toBeLessThan(17);
+  await expect(train).toHaveAttribute("data-last-line", /Capitol glitters across the lake/);
+  await expect(page.getByRole("button", { name: "Skip scene" })).toHaveCount(0);
+  await arrive.click();
+
+  // 6. Training Center.
   await expect(phase(page)).toHaveAttribute("data-phase", "training");
   await expect(page.locator("[data-scene=training] canvas")).toBeVisible();
   await expect(page.getByTestId("welcome")).toHaveText(`Wren Ashby · District ${district}`);
@@ -153,7 +169,7 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await page.getByRole("tab", { name: "Tributes" }).click();
   await expect(page.getByText(/Allies [12]\/2/)).toBeVisible();
 
-  // 6. Private session with a bold move, the TV broadcast of all 24 scores, then Caesar, whose
+  // 7. Private session with a bold move, the TV broadcast of all 24 scores, then Caesar, whose
   // questions come from the backstory and the training score.
   await page.getByRole("button", { name: /Finish training/ }).click();
   await continueThroughPrivateSession(page, { boldMove: true });
@@ -180,7 +196,7 @@ test("full flow: district, creator, backstory, Reaping, training, interview, are
   await expect(page.getByTestId("odds-you")).toContainText("Wren Ashby");
   await riseIntoArena(page);
 
-  // 7. The arena: the map preview (overview, then the move-in to the plate, skippable), which
+  // 8. The arena: the map preview (overview, then the move-in to the plate, skippable), which
   // holds the sim still, then the launch countdown, then stepping off the plate early sets off the mines.
   const arena = page.getByTestId("arena");
   await expect(arena.locator("canvas")).toBeVisible();

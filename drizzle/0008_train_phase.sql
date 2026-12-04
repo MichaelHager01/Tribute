@@ -1,0 +1,1 @@
+ALTER TYPE "public"."tribute_phase" ADD VALUE 'train' BEFORE 'creation';

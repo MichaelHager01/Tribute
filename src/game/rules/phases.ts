@@ -4,6 +4,7 @@ export const PHASE_ORDER = [
   "creation",
   "backstory",
   "reaping",
+  "train",
   "training",
   "private_session",
   "interview",
@@ -14,7 +15,7 @@ export const PHASE_ORDER = [
 export type Phase = (typeof PHASE_ORDER)[number];
 
 /** Phases where the backstory can be written or edited; it's locked once the interview starts. */
-export const BACKSTORY_PHASES: readonly Phase[] = ["backstory", "reaping", "training"];
+export const BACKSTORY_PHASES: readonly Phase[] = ["backstory", "reaping", "train", "training"];
 
 export function isPhase(value: string): value is Phase {
   return (PHASE_ORDER as readonly string[]).includes(value);
@@ -31,4 +32,4 @@ export function canAdvance(from: Phase, to: Phase): boolean {
 }
 
 /** Phases a player finishes with a plain "continue"; the server checks any extra conditions. */
-export const CONTINUE_ONLY_PHASES: readonly Phase[] = ["district", "backstory", "reaping", "training", "private_session", "interview"];
+export const CONTINUE_ONLY_PHASES: readonly Phase[] = ["district", "backstory", "reaping", "train", "training", "private_session", "interview"];

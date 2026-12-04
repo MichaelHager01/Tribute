@@ -49,10 +49,18 @@ export async function playToArena(
   await page.getByRole("button", { name: "Continue to the Reaping" }).click();
   await page.getByRole("button", { name: "Skip scene" }).click();
   await page.getByRole("button", { name: "Board the train to the Capitol" }).click();
+  await skipTrain(page);
   await playRunToArena(page, tributeName, opts);
 }
 
-/** From the Training Center to the arena. A returning victor first passes the Reaping (`fromReaping`). */
+/** The Capitol train cutscene between the Reaping and the Training Center, skipped. */
+export async function skipTrain(page: Page) {
+  await expect(phase(page)).toHaveAttribute("data-phase", "train");
+  await page.getByRole("button", { name: "Skip scene" }).click();
+  await page.getByRole("button", { name: "Arrive at the Training Center" }).click();
+}
+
+/** From the Training Center to the arena. A returning victor first passes the Reaping and the train (`fromReaping`). */
 export async function playRunToArena(
   page: Page,
   _tributeName: string,
@@ -62,6 +70,7 @@ export async function playRunToArena(
     await expect(phase(page)).toHaveAttribute("data-phase", "reaping");
     await page.getByRole("button", { name: "Skip scene" }).click();
     await page.getByRole("button", { name: "Board the train to the Capitol" }).click();
+    await skipTrain(page);
   }
   await expect(phase(page)).toHaveAttribute("data-phase", "training");
   await page.getByRole("button", { name: /Finish training/ }).click();

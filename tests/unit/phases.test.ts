@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_APPEARANCE } from "@/content/appearance";
 import { validateCreation } from "@/game/rules/creation";
+import { escortFor, mentorFor } from "@/content/escorts";
 import { canAdvance, CONTINUE_ONLY_PHASES, nextPhase, PHASE_ORDER } from "@/game/rules/phases";
 
 describe("phase flow", () => {
-  it("runs district → creation → backstory → reaping → training → interview → games", () => {
-    expect(PHASE_ORDER).toEqual(["district", "creation", "backstory", "reaping", "training", "private_session", "interview", "games", "complete"]);
+  it("runs district → creation → backstory → reaping → train → training → interview → games", () => {
+    expect(PHASE_ORDER).toEqual(["district", "creation", "backstory", "reaping", "train", "training", "private_session", "interview", "games", "complete"]);
     expect(nextPhase("district")).toBe("creation");
     expect(nextPhase("creation")).toBe("backstory");
     expect(nextPhase("backstory")).toBe("reaping");
-    expect(nextPhase("reaping")).toBe("training");
+    expect(nextPhase("reaping")).toBe("train");
+    expect(nextPhase("train")).toBe("training");
+    expect(canAdvance("reaping", "training")).toBe(false);
     expect(nextPhase("training")).toBe("private_session");
     expect(nextPhase("private_session")).toBe("interview");
     expect(nextPhase("interview")).toBe("games");
@@ -24,7 +27,7 @@ describe("phase flow", () => {
   });
 
   it("requires the creator form to leave the creation phase", () => {
-    expect(CONTINUE_ONLY_PHASES).toEqual(["district", "backstory", "reaping", "training", "private_session", "interview"]);
+    expect(CONTINUE_ONLY_PHASES).toEqual(["district", "backstory", "reaping", "train", "training", "private_session", "interview"]);
     expect(CONTINUE_ONLY_PHASES).not.toContain("creation");
   });
 });
@@ -47,5 +50,16 @@ describe("validateCreation", () => {
     expect(validateCreation({ ...valid, age: 19 })).toMatchObject({ ok: false, error: expect.stringContaining("12 to 18") });
     expect(validateCreation({ ...valid, appearance: { ...DEFAULT_APPEARANCE, skinTone: "#00ff00" } }).ok).toBe(false);
     expect(validateCreation({ ...valid, gender: "other" }).ok).toBe(false);
+  });
+});
+
+describe("train cutscene cast", () => {
+  it("rides with the district escort and a mentor; Haymitch only after the 50th Games", () => {
+    expect(mentorFor(12, 74).name).toBe("Haymitch Abernathy");
+    expect(mentorFor(12, 40).name).not.toBe("Haymitch Abernathy");
+    for (const d of [1, 4, 9, 10, 11, 12]) {
+      expect(mentorFor(d, 60).advice.length).toBeGreaterThan(20);
+      expect(mentorFor(d, 60).name).not.toBe(escortFor(d, 60).name);
+    }
   });
 });

@@ -31,6 +31,7 @@ export const tributeStatus = pgEnum("tribute_status", ["in_progress", "fallen", 
 export const tributePhase = pgEnum("tribute_phase", [
   "district",
   "reaping",
+  "train",
   "creation",
   "backstory",
   "training",
