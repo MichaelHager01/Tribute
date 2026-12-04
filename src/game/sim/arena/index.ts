@@ -1,5 +1,6 @@
 export { arenaStats, createArena, rollPack, type Entrant } from "./create";
-export { canSee, COVER_SIGHT_TILES, hiddenFrom, hiddenTribute, perceives, roomAt, spaceAt } from "./perception";
+export { CAMO_DEEP_COVER, CAMO_RANGE_PER_STAR, canSee, COVER_SIGHT_TILES, exposedByFirelight, hiddenFrom, hiddenTribute, perceives, roomAt, spaceAt, spotRange } from "./perception";
+export { FOOTPRINT_MAX_TICKS, FOOTPRINT_STRIDE_TICKS, footprintLifetimeTicks, TRACKING_SECONDS_PER_STAR, visibleFootprints } from "./tracking";
 export {
   CLIMB_DOWN_SECONDS,
   CLIMB_UP_SECONDS,

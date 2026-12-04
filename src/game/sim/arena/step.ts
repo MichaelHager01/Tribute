@@ -3,7 +3,8 @@ import type { Vec2 } from "../state";
 import { BIOMES } from "./biomes";
 import { type ArenaMap, inCover, inWater, isWalkable, nearWater, Tile, tileAt, walkableAt } from "./map";
 import { findPath, lineOfSight, nearestWalkable } from "./pathfinding";
-import { hiddenTribute, perceives, roomAt, spaceAt } from "./perception";
+import { hiddenTribute, perceives, roomAt, spaceAt, spotRange } from "./perception";
+import { followTrail, updateFootprints } from "./tracking";
 import { advanceClimb, FALL_DAMAGE_SHARE, isClimbing, isInTree, leaveTree, sameTree, startClimb, startDescent, treeInReach, treeOf, underCanopy } from "./trees";
 import {
   type ArenaItem,
@@ -545,7 +546,7 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   const vision = night ? 5 : 9;
   const sinceStart = state.tick - COUNTDOWN_TICKS;
   const enemies = state.tributes.filter(
-    (o) => o !== t && o.alive && !allies(state, t, o) && perceives(map, t, o, vision),
+    (o) => o !== t && o.alive && !allies(state, t, o) && perceives(map, t, o, vision, state),
   );
   // Spread targets: someone already being hunted by others looks farther away than they are.
   const hunters = (o: ArenaTribute) => state.tributes.filter((x) => x !== t && x.alive && !x.isPlayer && x.ai.targetId === o.id).length;
@@ -557,7 +558,7 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   // Only fight back against whoever actually hit this tribute, and only for a while.
   const grudge = t.ai.attackedBy && state.tick - (t.ai.attackedAt ?? 0) < RETALIATE_TICKS ? t.ai.attackedBy : undefined;
   const retaliate = grudge
-    ? state.tributes.find((o) => o.id === grudge && o.alive && dist(t.pos, o.pos) < vision + 3 && !hiddenTribute(map, t, o))
+    ? state.tributes.find((o) => o.id === grudge && o.alive && dist(t.pos, o.pos) < vision + 3 && !hiddenTribute(map, t, o, state))
     : undefined;
 
   if (t.hunger < 55) eat(t);
@@ -594,6 +595,18 @@ function think(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
     return;
   }
   t.ai.targetId = undefined;
+
+  // Trackers who want a fight follow fresh footprints to prey they can't see yet.
+  if (aggressive && (armed || converge) && !bloodbath && (t.skills.tracking ?? 0) >= 1 && !t.allied) {
+    const trail = followTrail(map, state, t, (id) => {
+      const o = state.tributes.find((x) => x.id === id);
+      return !!o?.alive && !allies(state, t, o);
+    });
+    if (trail) {
+      if (t.ai.goalKind !== "track" || t.ai.path.length === 0 || dist(t.ai.goal ?? t.pos, trail.goal) > 3) setGoal(map, t, trail.goal, "track");
+      return;
+    }
+  }
 
   // Allies stick close to the player when there's nothing to fight.
   const player = state.tributes.find((o) => o.isPlayer && o.alive);
@@ -721,7 +734,7 @@ function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   if (isInTree(t)) {
     const foe = t.ai.targetId ? state.tributes.find((o) => o.id === t.ai.targetId && o.alive) : undefined;
     t.moving = false;
-    if (!foe || hiddenTribute(map, t, foe)) return;
+    if (!foe || hiddenTribute(map, t, foe, state)) return;
     t.angle = angleTo(t.pos, foe.pos);
     t.equipped = sameTree(t, foe) || !(t.hasBow && t.arrows > 0) ? "melee" : "bow";
     attack(map, state, rng, t);
@@ -730,7 +743,8 @@ function driveNpc(map: ArenaMap, state: ArenaState, rng: Rng, t: ArenaTribute) {
   if (inWater(map, t.pos) && t.stamina < SWIM_TURN_BACK_STAMINA && (t.ai.goalKind !== "land" || t.ai.path.length === 0)) headForLand(map, t);
   const target = t.ai.targetId ? state.tributes.find((o) => o.id === t.ai.targetId) : undefined;
   const perch = target?.alive ? treeOf(target) : undefined;
-  if (target?.alive && hiddenTribute(map, t, target)) {
+  const camoLost = !!target?.alive && (target.skills.camouflage ?? 0) > 0 && dist(t.pos, target.pos) > spotRange(target, isNight(state.tick) ? 5 : 9, state) + 3;
+  if (target?.alive && (hiddenTribute(map, t, target, state) || camoLost)) {
     // Lost them in the cover: search where they were last seen.
     t.ai.targetId = undefined;
     setGoal(map, t, t.ai.goal ?? { ...target.pos }, "wander");
@@ -984,6 +998,8 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
     else if (t.stamina < staminaCap(t)) t.stamina = Math.min(staminaCap(t), t.stamina + STAMINA_REGEN);
   }
 
+  updateFootprints(map, state);
+
   // Arrows.
   for (const p of state.projectiles) {
     const fromSpace = spaceAt(map, p.pos);
@@ -999,7 +1015,7 @@ export function stepArena(map: ArenaMap, state: ArenaState, input: PlayerInput =
     const owner = state.tributes.find((t) => t.id === p.ownerId);
     // Someone up a tree can only be hit by those who can see them: right below it or in the same tree.
     const hit = state.tributes.find(
-      (t) => t.alive && t.id !== p.ownerId && dist(t.pos, p.pos) < (isInTree(t) ? 0.75 : 0.45) && !(owner && allies(state, owner, t)) && (!isInTree(t) || (!!owner && !hiddenTribute(map, owner, t))),
+      (t) => t.alive && t.id !== p.ownerId && dist(t.pos, p.pos) < (isInTree(t) ? 0.75 : 0.45) && !(owner && allies(state, owner, t)) && (!isInTree(t) || (!!owner && !hiddenTribute(map, owner, t, state))),
     );
     if (hit) {
       damage(state, hit, p.damage * rng.range(0.85, 1.15), owner);

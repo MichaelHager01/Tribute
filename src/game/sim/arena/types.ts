@@ -152,7 +152,7 @@ export type ArenaTribute = {
     personality: Personality;
     thinkIn: number;
     goal?: Vec2;
-    goalKind?: "loot" | "water" | "food" | "hunt" | "flee" | "wander" | "converge" | "land" | "rest" | "sleep";
+    goalKind?: "loot" | "water" | "food" | "hunt" | "flee" | "wander" | "converge" | "land" | "rest" | "sleep" | "track";
     /** Decided at dusk: stays up through the night to hunt instead of sleeping. */
     nightOwl?: boolean;
     path: Vec2[];
@@ -177,6 +177,9 @@ export type ArenaEvent =
   | { type: "swing"; tributeId: string; angle: number }
   | { type: "message"; text: string };
 
+/** A footprint on the ground: where, which way the tribute was moving, when, and whose. */
+export type Footprint = { x: number; y: number; angle: number; tick: number; by: string };
+
 export type ArenaState = {
   seed: number;
   tick: number;
@@ -196,6 +199,8 @@ export type ArenaState = {
   spareId?: string;
   /** Mentor advice per tribute ("hide", "hunt", "water", "avoid_cornucopia"). */
   directives?: Record<string, "hide" | "hunt" | "water" | "avoid_cornucopia">;
+  /** Recent footprints, newest last; only trackers can see them (see `tracking.ts`). */
+  footprints?: Footprint[];
 };
 
 export type PlayerInput = {

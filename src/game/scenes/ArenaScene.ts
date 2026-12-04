@@ -21,6 +21,8 @@ import {
   findPath,
   climbProgress,
   hiddenTribute,
+  spotRange,
+  visibleFootprints,
   isClimbing,
   isInTree,
   treeInReach,
@@ -95,6 +97,8 @@ export type ArenaHud = {
   /** The interior the player is in, if any. */
   inside: "cornucopia" | "cave" | null;
   medicine: number;
+  /** How many footprints the player can see right now (from their tracking skill). */
+  tracks: number;
   /** Climbing (with how far up, 0–1), sitting at the top of a tree, or coming down. */
   tree: { phase: "up" | "top" | "down"; progress: number } | null;
   hasBottle: boolean;
@@ -130,6 +134,8 @@ export class ArenaScene extends Phaser.Scene {
   private itemSprites = new Map<number, Phaser.GameObjects.Image>();
   private allyMarkers = new Map<string, Phaser.GameObjects.Text>();
   private fx!: Phaser.GameObjects.Graphics;
+  /** Footprints the player can read, from their tracking skill. */
+  private prints!: Phaser.GameObjects.Graphics;
   private night!: Phaser.GameObjects.Rectangle;
   /** Dims the outside while the player is inside the Cornucopia or a cave. */
   private fog!: Phaser.GameObjects.Rectangle;
@@ -191,6 +197,7 @@ export class ArenaScene extends Phaser.Scene {
       }
     }
     this.fx = this.add.graphics().setDepth(5000);
+    this.prints = this.add.graphics().setDepth(-40);
     this.fog = this.add.rectangle(0, 0, this.map.width * T, this.map.height * T, 0x05070c, 0.62).setOrigin(0).setDepth(-60).setVisible(false);
     this.marker = worldLabel(this, data.fontFamily, 0, 0, "▼", { color: "#f2c94c", style: "outline", resolution: PLAY_ZOOM }).setOrigin(0.5, 1).setDepth(6000);
     this.night = this.add.rectangle(-2000, -2000, 8000, 8000, 0x0b1030, 0).setOrigin(0).setScrollFactor(0).setDepth(7000);
@@ -356,7 +363,7 @@ export class ArenaScene extends Phaser.Scene {
       this.game.events.emit("cannon", { name: e.name, district: e.district, cause: e.cause, isPlayer: e.tributeId === this.player().id });
     } else if (e.type === "swing") {
       const t = this.state.tributes.find((x) => x.id === e.tributeId)!;
-      if (!t.isPlayer && hiddenTribute(this.map, this.player(), t)) return;
+      if (!t.isPlayer && hiddenTribute(this.map, this.player(), t, this.state)) return;
       this.swings.push({ x: t.pos.x * T, y: t.pos.y * T - 8, angle: e.angle, life: 6 });
     } else if (e.type === "warning" || e.type === "message") {
       this.game.events.emit("hud-message", e.text);
@@ -412,6 +419,7 @@ export class ArenaScene extends Phaser.Scene {
       combat: this.state.tick - this.lastCombatTick < COMBAT_TICKS,
       inside: (p.alive && roomAt(this.map, p.pos)?.kind) || null,
       medicine: p.medicine,
+      tracks: p.alive ? visibleFootprints(this.map, this.state, p).length : 0,
       hasBottle: p.hasBottle,
       water: p.water,
       bottleSips: BOTTLE_SIPS,
@@ -449,14 +457,31 @@ export class ArenaScene extends Phaser.Scene {
     img.setVisible(true);
   }
 
+  /** Each print is a small sole pointing the way its tribute walked, fading as it ages out of the player's tracking. */
+  private drawFootprints(viewer: ReturnType<ArenaScene["player"]>) {
+    this.prints.clear();
+    if (!viewer.alive) return;
+    const color = this.map.biome === "pine" ? 0x4f6177 : this.map.biome === "desert" ? 0x5e4421 : this.map.biome === "city" ? 0x34312c : 0x241a10;
+    for (const { print, fade } of visibleFootprints(this.map, this.state, viewer)) {
+      const x = print.x * T;
+      const y = print.y * T;
+      const cx = Math.cos(print.angle);
+      const cy = Math.sin(print.angle);
+      this.prints.lineStyle(2.5, color, 0.85 * fade).lineBetween(x - cx * 2.5, y - cy * 2.5, x + cx * 1.5, y + cy * 1.5);
+      this.prints.fillStyle(color, 0.85 * fade).fillCircle(x + cx * 3.2, y + cy * 3.2, 1.5);
+    }
+  }
+
   private render() {
     const viewer = this.player();
     const here = viewer.alive ? spaceAt(this.map, viewer.pos) : 0;
+    this.drawFootprints(viewer);
     this.showInterior(here);
     for (const t of this.state.tributes) {
       const s = this.sprites.get(t.id)!;
       // The player sees by the same cover rule as everyone else.
-      if (!t.alive || (!t.isPlayer && viewer.alive && hiddenTribute(this.map, viewer, t))) {
+      const camoHidden = (t.skills.camouflage ?? 0) > 0 && Math.hypot(t.pos.x - viewer.pos.x, t.pos.y - viewer.pos.y) > spotRange(t, isNight(this.state.tick) ? 5 : 9, this.state);
+      if (!t.alive || (!t.isPlayer && viewer.alive && (hiddenTribute(this.map, viewer, t, this.state) || camoHidden))) {
         s.setVisible(false);
         continue;
       }

@@ -164,7 +164,7 @@ export function ArenaGame({ data, tributeName }: { data: Omit<ArenaSceneData, "f
         </p>
       </header>
 
-      <div className="relative" data-testid="arena">
+      <div className="relative" data-testid="arena" data-tracks={hud?.tracks ?? 0}>
         <PhaserGame scene="arena" data={data} onEvent={onEvent} onReady={onReady} />
 
         {(preview === "overview" || preview === "move-in") && (

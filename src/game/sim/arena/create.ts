@@ -155,6 +155,7 @@ export function createArena(map: ArenaMap, seed: number, entrants: Entrant[], op
     nextId,
     events: [],
     safeRadius: Infinity,
+    footprints: [],
     ...(opts.fast ? { fast: true } : {}),
   };
 }

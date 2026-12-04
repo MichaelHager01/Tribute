@@ -34,7 +34,7 @@ export async function freeRoll(page: Page) {
 export async function playToArena(
   page: Page,
   tributeName = "Wren Ashby",
-  opts: { beforeRise?: "fast-games" | "inspect-switch"; signUp?: boolean } = {},
+  opts: { beforeRise?: "fast-games" | "inspect-switch"; signUp?: boolean; train?: string[] } = {},
 ) {
   if (opts.signUp === false) return playRunToArena(page, tributeName, opts);
   await signUp(page, `fast-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.test`);
@@ -64,7 +64,7 @@ export async function skipTrain(page: Page) {
 export async function playRunToArena(
   page: Page,
   _tributeName: string,
-  opts: { beforeRise?: "fast-games" | "inspect-switch"; fromReaping?: boolean } = {},
+  opts: { beforeRise?: "fast-games" | "inspect-switch"; fromReaping?: boolean; train?: string[] } = {},
 ) {
   if (opts.fromReaping) {
     await expect(phase(page)).toHaveAttribute("data-phase", "reaping");
@@ -73,6 +73,12 @@ export async function playRunToArena(
     await skipTrain(page);
   }
   await expect(phase(page)).toHaveAttribute("data-phase", "training");
+  // `train` lists station names to train one level each, in order (repeat a name for more levels).
+  for (const skill of opts.train ?? []) {
+    const hours = await page.getByTestId("hours-left").textContent();
+    await page.getByRole("button", { name: `Train ${skill}` }).click();
+    await expect(page.getByTestId("hours-left")).not.toHaveText(hours!);
+  }
   await page.getByRole("button", { name: /Finish training/ }).click();
   await continueThroughPrivateSession(page);
   await expect(phase(page)).toHaveAttribute("data-phase", "interview");
