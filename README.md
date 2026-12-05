@@ -149,4 +149,4 @@ The AI provider interface with the mock provider, and the Drizzle database schem
 
 # Credits
 
-This is a fan project and is not sold. "The Hunger Games" belongs to Suzanne Collins, Scholastic, and Lionsgate. All pixel art in the game is original and drawn in code, and asset and font credits are in [CREDITS.md](CREDITS.md).
+This is a non-commercial fan project and is not sold. It is not affiliated with or endorsed by Suzanne Collins, Scholastic, or Lionsgate, who own "The Hunger Games". All pixel art and music in the game are original, made in code, and asset and font credits are in [CREDITS.md](CREDITS.md).
